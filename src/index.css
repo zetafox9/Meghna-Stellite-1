@@ -42,7 +42,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom hairline range sliders */
+/* Custom hairline range sliders tuned to atmospheric blue & horizon amber */
 input[type="range"].og-range {
   -webkit-appearance: none;
   appearance: none;
@@ -138,11 +138,11 @@ input[type="range"].og-range::-moz-range-thumb {
 
 @keyframes loader-star-twinkle {
   0%, 100% {
-    opacity: 0.22;
+    opacity: 0.24;
     transform: scale(0.85);
   }
   50% {
-    opacity: 0.95;
+    opacity: 0.96;
     transform: scale(1.15);
   }
 }
@@ -212,7 +212,7 @@ input[type="range"].og-range::-moz-range-thumb {
 }
 
 .loader-progress-bar {
-  background: linear-gradient(90deg, #e8b15a 0%, #fff0cc 45%, #7fd1bd 75%, #e8b15a 100%);
+  background: linear-gradient(90deg, #4da6ff 0%, #c8f1ff 38%, #f0b765 72%, #e86231 100%);
   background-size: 200% 100%;
   animation: loader-bar-shimmer 2.1s linear infinite;
 }

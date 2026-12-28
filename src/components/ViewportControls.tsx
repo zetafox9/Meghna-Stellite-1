@@ -66,8 +66,8 @@ export function ViewportControls({
   const sliderPos = speedToSlider(satelliteSpeed);
 
   return (
-    <div data-ui-panel className="w-full max-w-[1040px] mx-auto">
-      <div className="flex justify-center mb-1.5">
+    <div data-ui-panel className="w-full max-w-[920px] lg:max-w-[calc(100%-220px)] lg:mx-0 mx-auto">
+      <div className="flex justify-center lg:justify-start mb-1.5">
         <button
           type="button"
           onClick={onToggleCollapse}

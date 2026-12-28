@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { CameraMode, CONJUNCTION_HOUR, TEAM_INFO } from './lib/orbital';
 import { OrbitSceneController } from './three/OrbitScene';
 import { TimerPill } from './components/TimerPill';
@@ -6,6 +7,7 @@ import { ViewportControls } from './components/ViewportControls';
 import { EncounterSection } from './components/EncounterSection';
 import { DecisionSection } from './components/DecisionSection';
 import { LoadingScreen } from './components/LoadingScreen';
+import { OrbitJoystick } from './components/OrbitJoystick';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -32,6 +34,8 @@ export default function App() {
   const [floodMapping, setFloodMapping] = useState(true);
   const [sectionIndex, setSectionIndex] = useState(0);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [assumptionsCollapsed, setAssumptionsCollapsed] = useState(false);
+  const [teamCollapsed, setTeamCollapsed] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const speedRef = useRef(satelliteSpeed);
@@ -220,6 +224,28 @@ export default function App() {
     controllerRef.current?.zoomBy(1.18);
   }, []);
 
+  const handleEarthRotate = useCallback((dx: number, dy: number) => {
+    controllerRef.current?.rotateEarthBy(dx, dy);
+  }, []);
+
+  const handleSatelliteRotate = useCallback((dx: number, dy: number) => {
+    controllerRef.current?.rotateSatelliteBy(dx, dy);
+  }, []);
+
+  const handleSatelliteMove = useCallback((deltaHours: number) => {
+    setTimeHours((prev) => {
+      const next = (prev + deltaHours) % CONJUNCTION_HOUR;
+      return next < 0 ? next + CONJUNCTION_HOUR : next;
+    });
+  }, []);
+
+  const handleRequestSatelliteView = useCallback(() => {
+    setMode('satellite');
+    if (window.scrollY > window.innerHeight * 0.45) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
   return (
     <div className="relative min-h-screen w-full overflow-x-clip">
       {/* Intro loading screen with moved card (no "OrbitGuard 3D" label) */}
@@ -243,10 +269,19 @@ export default function App() {
       {/* Fixed compact presentation stopwatch */}
       <TimerPill />
 
-      {/* Main scrollable narrative overlaid cleanly on the 3D scene */}
-      <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pointer-events-none">
+      {/* Compact virtual joystick for Earth rotation, satellite movement, and 360° satellite view */}
+      <OrbitJoystick
+        cameraMode={mode}
+        onRequestSatelliteView={handleRequestSatelliteView}
+        onEarthRotate={handleEarthRotate}
+        onSatelliteRotate={handleSatelliteRotate}
+        onSatelliteMove={handleSatelliteMove}
+      />
+
+      {/* Full-width narrative container so boxes hug outer edges far away from orbital paths */}
+      <main className="relative z-10 w-full max-w-none px-3 sm:px-5 lg:px-6 pointer-events-none">
         {/* Hero stage: 100% unobstructed centered realistic 3D Earth + bottom dock */}
-        <div className="min-h-[100svh] flex flex-col justify-end pb-4 sm:pb-6">
+        <div className="min-h-[100svh] flex flex-col justify-end pb-4 sm:pb-5">
           <div className="pointer-events-auto">
             <ViewportControls
               mode={mode}
@@ -295,54 +330,84 @@ export default function App() {
           />
         </div>
 
-        {/* Section 3: Assumptions & prominent Team Supernova-21 credits */}
+        {/* Section 3: Edge-pinned Assumptions & prominent Team Supernova-21 credits */}
         <section
           id="about"
           data-section-index="3"
-          className="pointer-events-auto min-h-[82vh] grid content-center justify-start gap-6 py-16 pb-28"
+          className="pointer-events-auto min-h-[82vh] grid content-center justify-start gap-5 py-16 pb-32 lg:pb-24"
         >
           <div
             data-ui-panel
-            className="w-full max-w-[460px] rounded-2xl border border-[var(--line)] bg-[var(--panel-solid)] p-6"
+            className="w-full max-w-[360px] rounded-2xl border border-[var(--line)] bg-[var(--panel-solid)] p-5"
           >
-            <h2 className="text-[1.45rem] font-semibold text-[var(--ink)] mb-2">
-              Assumptions
-            </h2>
-            <p className="text-sm leading-relaxed text-[var(--dim)]">
-              The action threshold is 10⁻⁴, and agencies differ. At least 2 hours must remain between the radar update and the upload deadline. Orbit height and burn size are exaggerated on screen. The tool advises and a person decides.
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[1.35rem] font-semibold text-[var(--ink)]">
+                Assumptions
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAssumptionsCollapsed((c) => !c)}
+                aria-expanded={!assumptionsCollapsed}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--well)] px-2.5 py-1 text-[11px] font-medium text-[var(--dim)] transition-colors hover:border-[var(--sun)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+              >
+                {assumptionsCollapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+                {assumptionsCollapsed ? 'Show' : 'Hide'}
+              </button>
+            </div>
+            {!assumptionsCollapsed && (
+              <p className="mt-2.5 text-xs leading-relaxed text-[var(--dim)]">
+                The action threshold is 10⁻⁴, and agencies differ. At least 2 hours must remain between the radar update and the upload deadline. Orbit height and burn size are exaggerated on screen. The tool advises and a person decides.
+              </p>
+            )}
           </div>
 
           <footer
             id="mission-team"
             data-ui-panel
-            className="mt-14 sm:mt-20 w-full max-w-[740px] rounded-3xl border border-[var(--line)] bg-[var(--panel-solid)] p-8 sm:p-12"
+            className="mt-10 sm:mt-14 w-full max-w-[440px] rounded-3xl border border-[var(--line)] bg-[var(--panel-solid)] p-6 sm:p-8"
           >
-            <p className="text-sm font-semibold tracking-wide text-[var(--sun)] mb-2">
-              Mission team
-            </p>
-            <h2 className="text-[clamp(2.4rem,4.5vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.025em] text-[var(--ink)] mb-8">
-              {TEAM_INFO.teamName}
-            </h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 sm:gap-12 pt-6 border-t border-[var(--line)]">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-[var(--sun)] mb-2">Authors</p>
-                <p className="text-xl sm:text-2xl font-semibold leading-snug text-[var(--ink)]">
-                  {TEAM_INFO.authors.join(', ')}
+                <p className="text-xs font-semibold tracking-wide text-[var(--sun)] mb-1">
+                  Mission team
                 </p>
+                <h2 className="text-[clamp(2rem,3.6vw,2.75rem)] font-bold leading-[1.04] tracking-[-0.025em] text-[var(--ink)]">
+                  {TEAM_INFO.teamName}
+                </h2>
               </div>
-              <div>
-                <p className="text-xs font-medium text-[var(--sat)] mb-2">Co-Authors</p>
-                <p className="text-xl sm:text-2xl font-semibold leading-snug text-[var(--ink)]">
-                  {TEAM_INFO.coAuthors.join(', ')}
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setTeamCollapsed((c) => !c)}
+                aria-expanded={!teamCollapsed}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--well)] px-2.5 py-1 text-[11px] font-medium text-[var(--dim)] transition-colors hover:border-[var(--sun)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+              >
+                {teamCollapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+                {teamCollapsed ? 'Show' : 'Hide'}
+              </button>
             </div>
 
-            <p className="mt-8 pt-4 border-t border-[var(--line-soft)] text-sm text-[var(--dim)]">
-              Meghna-Sat 1 Conjunction Decision Simulator
-            </p>
+            {!teamCollapsed && (
+              <>
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-5 pt-5 border-t border-[var(--line)]">
+                  <div>
+                    <p className="text-xs font-medium text-[var(--sun)] mb-1.5">Authors</p>
+                    <p className="text-lg font-semibold leading-snug text-[var(--ink)]">
+                      {TEAM_INFO.authors.join(', ')}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-[var(--sat)] mb-1.5">Co-Authors</p>
+                    <p className="text-lg font-semibold leading-snug text-[var(--ink)]">
+                      {TEAM_INFO.coAuthors.join(', ')}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="mt-6 pt-3.5 border-t border-[var(--line-soft)] text-xs text-[var(--dim)]">
+                  Meghna-Sat 1 Conjunction Decision Simulator
+                </p>
+              </>
+            )}
           </footer>
         </section>
       </main>

@@ -491,6 +491,18 @@ export class OrbitSceneController {
     this.updateSceneDataAttributes();
   }
 
+  public rotateEarthBy(dx: number, dy: number): void {
+    this.orbitYaw -= dx;
+    this.orbitPitch = clampPitch(this.orbitPitch + dy, -1.25, 1.25);
+    this.updateSceneDataAttributes();
+  }
+
+  public rotateSatelliteBy(dx: number, dy: number): void {
+    this.satYaw -= dx;
+    this.satPitch = clampPitch(this.satPitch + dy, -1.35, 1.35);
+    this.updateSceneDataAttributes();
+  }
+
   private updateSceneDataAttributes(): void {
     this.container.dataset.cameraMode = this.state.mode;
     this.container.dataset.orbitYaw = this.orbitYaw.toFixed(2);
@@ -798,16 +810,16 @@ export class OrbitSceneController {
     _vDesiredLook.set(0, 0, 0);
 
     if (st.sectionIndex === 1) {
-      // Section 1: 3D Uncertainty Encounter view centered between sat & uncertainty shells
+      // Section 1: 3D Uncertainty Encounter view framed clearly to the right of the left-edge panel
       const midX = 36 + _vRiskTarget.x * 0.48;
       _vDesiredLook.set(midX, 0.05, 0);
       const q = calm ? 0.1 : Math.sin(s * 0.2) * 0.3;
-      _vDesiredPos.set(midX + Math.sin(q) * 5.2 * aspectScale, 1.35, Math.cos(q) * 5.2 * aspectScale);
+      _vDesiredPos.set(midX + Math.sin(q) * 5.65 * aspectScale, 1.4, Math.cos(q) * 5.65 * aspectScale);
     } else if (st.mode === 'topdown') {
       // 2D Top-Down overhead view directly above Bangladesh / Meghna conjunction point
       _vDesiredPos
         .set(CONJUNCTION_POINT[0], CONJUNCTION_POINT[1], CONJUNCTION_POINT[2])
-        .multiplyScalar(4.1 * aspectScale * this.orbitZoom);
+        .multiplyScalar(4.45 * aspectScale * this.orbitZoom);
       _vDesiredUp.set(SAT_TANGENT[0], SAT_TANGENT[1], SAT_TANGENT[2]).normalize();
     } else if (st.mode === 'satellite') {
       // FREE-ROTATING SATELLITE PERSPECTIVE locked to Meghna-Sat 1's orbital frame
@@ -830,7 +842,10 @@ export class OrbitSceneController {
       // 3D Earth Orbit view centered on Asia / Bangladesh (-Z hemisphere at t=0)
       const baseAz = Math.PI + this.orbitYaw + (calm || st.sectionIndex > 0 ? 0 : s * 0.018);
       const baseEl = this.orbitPitch;
-      const baseDist = (st.sectionIndex >= 2 ? 4.4 : 4.15) * aspectScale * this.orbitZoom;
+      const baseDist =
+        (st.sectionIndex === 2 ? 5.25 : st.sectionIndex === 3 ? 4.85 : 4.95) *
+        aspectScale *
+        this.orbitZoom;
       _vDesiredPos.set(
         Math.sin(baseAz) * Math.cos(baseEl) * baseDist,
         Math.sin(baseEl) * baseDist,
@@ -855,14 +870,17 @@ export class OrbitSceneController {
     this.camera.up.copy(this.currentUp);
     this.camera.lookAt(this.currentLook);
 
-    // Subtle horizontal view offset on desktop scroll sections so left cards never clip the 3D subject
+    // Keep Earth and orbital rings strictly in open corridors away from outer-edge UI panels
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    if (vw > 960 && st.sectionIndex > 0) {
-      this.camera.setViewOffset(vw, vh, -vw * 0.17, 0, vw, vh);
+    if (vw > 1024 && (st.sectionIndex === 1 || st.sectionIndex === 3)) {
+      this.camera.setViewOffset(vw, vh, -vw * 0.145, 0, vw, vh);
+    } else if (vw > 1024 && st.sectionIndex === 2) {
+      // Section 2 places alert card on far left & checks card on far right -> keep globe strictly centered
+      this.camera.clearViewOffset();
     } else if (st.mode === 'orbit' && st.sectionIndex === 0) {
-      // Shift Earth slightly upward on hero so it sits centered above the bottom control dock
-      this.camera.setViewOffset(vw, vh, 0, vh * 0.085, vw, vh);
+      // Lift Earth gently upward so it floats clearly above the bottom dock and clear of the right joystick
+      this.camera.setViewOffset(vw, vh, 0, vh * 0.145, vw, vh);
     } else {
       this.camera.clearViewOffset();
     }
