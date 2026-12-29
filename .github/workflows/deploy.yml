@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -47,6 +48,32 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Wait for competing branch Pages build (if enabled)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          WAITED=0
+          for i in $(seq 1 30); do
+            STATUS=$(curl -sfL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&per_page=20" \
+              | jq -r '[.workflow_runs[]? | select(.name == "pages build and deployment" and .status != "completed")] | if length > 0 then "busy" else "done" end' \
+              2>/dev/null || echo "done")
+            if [ "$STATUS" = "done" ]; then
+              if [ "$WAITED" = "1" ]; then
+                sleep 4
+              fi
+              echo "No active branch Pages build."
+              break
+            fi
+            WAITED=1
+            echo "Waiting for pages build and deployment to finish ($i/30)..."
+            sleep 5
+          done
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
