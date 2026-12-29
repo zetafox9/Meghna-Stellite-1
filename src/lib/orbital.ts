@@ -303,3 +303,103 @@ export function formatSpeedLabel(speed: number): string {
   return `${speed.toFixed(speed % 1 === 0 ? 0 : 1)}×`;
 }
 
+export type AppPage =
+  | 'homepage'
+  | 'dashboard'
+  | 'satellites'
+  | 'tracking'
+  | 'analytics'
+  | 'missions'
+  | 'alerts';
+
+export type NavTarget = AppPage;
+
+export interface ParsedRoute {
+  page: AppPage;
+  nav: NavTarget;
+}
+
+export function parseHashRoute(hash: string): ParsedRoute {
+  const cleaned = hash.replace(/^#\/?/, '').trim().toLowerCase();
+  switch (cleaned) {
+    case 'dashboard':
+      return { page: 'dashboard', nav: 'dashboard' };
+    case 'satellites':
+      return { page: 'satellites', nav: 'satellites' };
+    case 'tracking':
+    case 'live-tracking':
+      return { page: 'tracking', nav: 'tracking' };
+    case 'analytics':
+    case 'data-analytics':
+      return { page: 'analytics', nav: 'analytics' };
+    case 'missions':
+      return { page: 'missions', nav: 'missions' };
+    case 'alerts':
+      return { page: 'alerts', nav: 'alerts' };
+    case 'homepage':
+    default:
+      return { page: 'homepage', nav: 'homepage' };
+  }
+}
+
+export function routeToHash(nav: NavTarget): string {
+  switch (nav) {
+    case 'homepage':
+      return '#/homepage';
+    case 'dashboard':
+      return '#/dashboard';
+    case 'satellites':
+      return '#/satellites';
+    case 'tracking':
+      return '#/tracking';
+    case 'analytics':
+      return '#/analytics';
+    case 'missions':
+      return '#/missions';
+    case 'alerts':
+      return '#/alerts';
+  }
+}
+
+/**
+ * Returns 1 when Pc is valid and at or above the 10^-4 action threshold, otherwise 0.
+ */
+export function getAlertBadgeCount(pcRaw: string): number {
+  const pc = parseFloat(pcRaw);
+  if (!Number.isFinite(pc) || pc < 0 || pc > 1) return 0;
+  return pc >= ACTION_PC_THRESHOLD ? 1 : 0;
+}
+
+export interface ChartPoint {
+  x: number;
+  pc: number;
+}
+
+export function buildPcVsMissSeries(sigmaM: number, steps = 40): ChartPoint[] {
+  const pts: ChartPoint[] = [];
+  const maxMiss = 2000;
+  for (let i = 0; i <= steps; i++) {
+    const x = (i / steps) * maxMiss;
+    pts.push({ x, pc: estimateCollisionProbability(x, sigmaM).pc });
+  }
+  return pts;
+}
+
+export function buildPcVsSigmaSeries(missDistanceM: number, steps = 40): ChartPoint[] {
+  const pts: ChartPoint[] = [];
+  const minSigma = 20;
+  const maxSigma = 1500;
+  for (let i = 0; i <= steps; i++) {
+    const x = minSigma + (i / steps) * (maxSigma - minSigma);
+    pts.push({ x, pc: estimateCollisionProbability(missDistanceM, x).pc });
+  }
+  return pts;
+}
+
+export interface MissionRecord {
+  id: string;
+  name: string;
+  date: string;
+  notes: string;
+}
+

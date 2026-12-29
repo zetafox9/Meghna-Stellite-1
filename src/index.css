@@ -2,11 +2,11 @@
 
 :root {
   --bg: #140b07;
-  --panel: #24160f;
-  --panel-solid: rgba(28, 17, 11, 0.91);
-  --well: #1a0f0a;
-  --line: #4d3425;
-  --line-soft: rgba(191, 165, 139, 0.18);
+  --panel: #03142E;
+  --panel-solid: rgba(3, 20, 46, 0.94);
+  --well: #010A1A;
+  --line: #0A4FB0;
+  --line-soft: rgba(30, 144, 255, 0.24);
   --ink: #f4e7d3;
   --dim: #c7b097;
   --sat: #7fd1bd;
@@ -27,6 +27,7 @@
     background-color: var(--bg);
     color: var(--ink);
     min-height: 100vh;
+    line-height: 1.68;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
   }
@@ -42,12 +43,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Subtle diagonal electric-blue light streak on navy boxes and Explore menu only */
+[data-ui-panel]:not(aside) {
+  background-image: linear-gradient(
+    126deg,
+    rgba(30, 144, 255, 0.14) 0%,
+    rgba(10, 79, 176, 0.05) 32%,
+    rgba(3, 20, 46, 0) 58%
+  );
+  border-color: #0A4FB0;
+}
+
+.explore-sidebar-surface {
+  background-color: #03142E;
+  background-image: linear-gradient(
+    132deg,
+    rgba(30, 144, 255, 0.16) 0%,
+    rgba(10, 79, 176, 0.05) 34%,
+    rgba(3, 20, 46, 0) 64%
+  );
+}
+
 /* Custom hairline range sliders tuned to atmospheric blue & horizon amber */
 input[type="range"].og-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 24px;
+  height: 30px;
   background: transparent;
   cursor: pointer;
 }
@@ -233,3 +255,16 @@ input[type="range"].og-range::-moz-range-thumb {
     animation: none;
   }
 }
+
+.og-reduced-motion .verdict-pop,
+.og-reduced-motion .loader-card,
+.og-reduced-motion .loader-orbit-ring,
+.og-reduced-motion .loader-orbit-ring-reverse,
+.og-reduced-motion .loader-star,
+.og-reduced-motion .loader-meteor,
+.og-reduced-motion .loader-nebula,
+.og-reduced-motion .loader-nebula-slow,
+.og-reduced-motion .loader-progress-bar {
+  animation: none !important;
+}
+

@@ -15,6 +15,11 @@ import {
   sliderToSpeed,
   speedToSlider,
   formatSpeedLabel,
+  parseHashRoute,
+  routeToHash,
+  getAlertBadgeCount,
+  buildPcVsMissSeries,
+  buildPcVsSigmaSeries,
 } from './orbital';
 
 test('vecFromLonLat matches Three.js SphereGeometry UV orientation', () => {
@@ -156,3 +161,52 @@ test('logarithmic satellite speed helpers cover frozen, ultra-slow, normal, and 
   assert.equal(formatSpeedLabel(0.5), '0.50×');
   assert.equal(formatSpeedLabel(1), '1×');
 });
+
+test('parseHashRoute and routeToHash map all 7 sidebar destinations to 7 distinct pages', () => {
+  assert.deepEqual(parseHashRoute(''), { page: 'homepage', nav: 'homepage' });
+  assert.deepEqual(parseHashRoute('#/'), { page: 'homepage', nav: 'homepage' });
+  assert.deepEqual(parseHashRoute('#/homepage'), { page: 'homepage', nav: 'homepage' });
+  assert.deepEqual(parseHashRoute('#/dashboard'), { page: 'dashboard', nav: 'dashboard' });
+  assert.deepEqual(parseHashRoute('#/satellites'), { page: 'satellites', nav: 'satellites' });
+  assert.deepEqual(parseHashRoute('#/tracking'), { page: 'tracking', nav: 'tracking' });
+  assert.deepEqual(parseHashRoute('#/live-tracking'), { page: 'tracking', nav: 'tracking' });
+  assert.deepEqual(parseHashRoute('#/analytics'), { page: 'analytics', nav: 'analytics' });
+  assert.deepEqual(parseHashRoute('#/missions'), { page: 'missions', nav: 'missions' });
+  assert.deepEqual(parseHashRoute('#/alerts'), { page: 'alerts', nav: 'alerts' });
+  assert.deepEqual(parseHashRoute('#/unknown'), { page: 'homepage', nav: 'homepage' });
+
+  assert.equal(routeToHash('homepage'), '#/homepage');
+  assert.equal(routeToHash('dashboard'), '#/dashboard');
+  assert.equal(routeToHash('satellites'), '#/satellites');
+  assert.equal(routeToHash('tracking'), '#/tracking');
+  assert.equal(routeToHash('analytics'), '#/analytics');
+  assert.equal(routeToHash('missions'), '#/missions');
+  assert.equal(routeToHash('alerts'), '#/alerts');
+});
+
+test('getAlertBadgeCount returns 1 when Pc >= 1e-4 and 0 otherwise', () => {
+  assert.equal(getAlertBadgeCount('0.00005'), 0);
+  assert.equal(getAlertBadgeCount('0.000099'), 0);
+  assert.equal(getAlertBadgeCount('0.0001'), 1);
+  assert.equal(getAlertBadgeCount('0.00021'), 1);
+  assert.equal(getAlertBadgeCount('abc'), 0);
+  assert.equal(getAlertBadgeCount('2.0'), 0);
+});
+
+test('chart series builders use estimateCollisionProbability across expected ranges', () => {
+  const missSeries = buildPcVsMissSeries(300, 20);
+  assert.equal(missSeries.length, 21);
+  assert.equal(missSeries[0].x, 0);
+  assert.equal(missSeries[20].x, 2000);
+  assert.ok(missSeries[0].pc > missSeries[20].pc);
+
+  const sigmaSeries = buildPcVsSigmaSeries(420, 20);
+  assert.equal(sigmaSeries.length, 21);
+  assert.equal(sigmaSeries[0].x, 20);
+  assert.equal(sigmaSeries[20].x, 1500);
+  assert.equal(
+    sigmaSeries[0].pc,
+    estimateCollisionProbability(420, 20).pc
+  );
+});
+

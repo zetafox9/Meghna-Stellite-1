@@ -115,41 +115,73 @@ export function LoadingScreen({ visible, progress, ready, onEnter }: LoadingScre
       </div>
 
       {/* Moved intro card (strictly NO "OrbitGuard 3D" label) */}
-      <div className="loader-card relative z-10 w-full max-w-[520px] rounded-2xl border border-[rgba(114,178,232,0.3)] bg-[rgba(7,15,29,0.88)] p-7 sm:p-9">
-        <h1 className="text-[clamp(2.2rem,5vw,3.4rem)] font-bold leading-[1.03] tracking-[-0.025em] text-[#f3f7fb] [text-wrap:balance]">
+      <div className="loader-card relative z-10 w-full max-w-[560px] rounded-2xl border border-[rgba(114,178,232,0.2)] bg-[rgba(7,15,29,0.86)] p-8 sm:p-11">
+        <h1 className="text-[clamp(2.2rem,5vw,3.4rem)] font-bold leading-[1.08] tracking-[-0.025em] text-[#f3f7fb] [text-wrap:balance]">
           Move, wait, or stay?
         </h1>
-        <p className="mt-3 text-sm sm:text-base leading-relaxed text-[#b4c9dc]">
+        <p className="mt-5 text-sm sm:text-base leading-[1.72] text-[#b4c9dc]">
           A dead rocket fragment is predicted to pass 420 m from Meghna-Sat 1 in 26 hours. Scrub through the night and inspect the realistic 3D Earth or rotate freely around the satellite.
         </p>
 
-        <div className="mt-5 pt-4 border-t border-[rgba(127,200,248,0.16)] text-xs sm:text-sm leading-relaxed text-[#b4c9dc]">
+        <div className="mt-7 pt-6 border-t border-[rgba(127,200,248,0.12)] text-xs sm:text-sm leading-[1.75] text-[#b4c9dc] space-y-1">
           <p>
             <strong className="font-semibold text-[#f3f7fb]">{TEAM_INFO.teamName}</strong>
             <span aria-hidden="true"> · </span>
             <span>Authors: {TEAM_INFO.authors.join(', ')}</span>
           </p>
-          <p className="mt-0.5">Co-Authors: {TEAM_INFO.coAuthors.join(', ')}</p>
+          <p>Co-Authors: {TEAM_INFO.coAuthors.join(', ')}</p>
         </div>
 
-        <div className="mt-6">
-          <div className="flex items-center justify-between text-xs text-[#b4c9dc] mb-2">
+        <div className="mt-7">
+          <div className="flex items-center justify-between text-xs text-[#b4c9dc] mb-3">
             <span>{ready ? 'Scene ready' : 'Loading solar system, Earth, and meteors…'}</span>
             <span className="font-mono-num">{Math.round(progress)}%</span>
           </div>
-          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#050c17] border border-[rgba(127,200,248,0.16)]">
+          <div className="relative pt-4">
             <div
-              className="loader-progress-bar h-full rounded-full transition-all duration-300 ease-out"
-              style={{ width: `${Math.min(100, Math.max(6, progress))}%` }}
-            />
+              data-testid="loader-bd-satellite"
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 transition-all duration-300 ease-out"
+              style={{ left: `${Math.min(100, Math.max(0, progress))}%` }}
+            >
+              <svg
+                width="32"
+                height="18"
+                viewBox="0 0 32 18"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                className="block drop-shadow-[0_0_6px_rgba(30,144,255,0.65)]"
+              >
+                {/* Solar wing */}
+                <rect x="0.5" y="6.5" width="7" height="5" rx="0.6" fill="#1E5AA8" stroke="#8CC8FF" strokeWidth="0.7" />
+                <line x1="4" y1="6.5" x2="4" y2="11.5" stroke="#8CC8FF" strokeWidth="0.5" />
+                {/* Connecting boom */}
+                <line x1="7.5" y1="9" x2="9.5" y2="9" stroke="#d5e6f7" strokeWidth="1" />
+                {/* Satellite body */}
+                <rect x="9.5" y="5.5" width="6" height="7" rx="1" fill="#e5eef7" stroke="#6d8ba8" strokeWidth="0.7" />
+                <circle cx="12.5" cy="9" r="1.2" fill="#1E90FF" />
+                {/* Flag boom */}
+                <line x1="15.5" y1="9" x2="18.2" y2="9" stroke="#d5e6f7" strokeWidth="0.9" />
+                {/* Bangladesh flag (green field, red circle slightly left of centre) */}
+                <rect x="18.2" y="4.5" width="13.2" height="8" rx="0.6" fill="#006A4E" stroke="#cfe8df" strokeWidth="0.4" />
+                <circle cx="24" cy="8.5" r="2.5" fill="#F42A41" />
+              </svg>
+            </div>
+
+            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#050c17] border border-[rgba(127,200,248,0.12)]">
+              <div
+                className="loader-progress-bar h-full rounded-full transition-all duration-300 ease-out"
+                style={{ width: `${Math.min(100, Math.max(6, progress))}%` }}
+              />
+            </div>
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end">
+        <div className="mt-8 flex justify-end">
           <button
             type="button"
             onClick={onEnter}
-            className="whitespace-nowrap shrink-0 rounded-full border border-[#f0b765] bg-[#f0b765] px-5 py-2 text-sm font-semibold text-[#050c17] transition-opacity hover:opacity-90 cursor-pointer"
+            className="whitespace-nowrap shrink-0 rounded-full border border-[#f0b765] bg-[#f0b765] px-6 py-2.5 text-sm font-semibold text-[#050c17] transition-opacity hover:opacity-90 cursor-pointer"
           >
             Enter view
           </button>

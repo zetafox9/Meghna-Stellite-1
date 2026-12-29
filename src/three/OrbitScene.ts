@@ -34,9 +34,11 @@ export interface SceneState {
   deadlineHour: number;
   missDistanceM: number;
   sigmaM: number;
-  sectionIndex: number; // 0 = hero/timeline, 1 = uncertainty encounter, 2 = decision console, 3 = limits/team
+  sectionIndex: number; // 0 = tracking/orbit, 1 = uncertainty encounter, 2 = decision console, 3 = dashboard hero, 4 = missions, 5 = homepage
   reducedMotion: boolean;
   satelliteSpeed: number;
+  isPlaying?: boolean;
+  sidebarOffsetPx?: number;
 }
 
 // Reusable scratch objects to guarantee zero GC allocations inside the render loop
@@ -78,9 +80,28 @@ export class OrbitSceneController {
   private state: SceneState;
   private disposed = false;
   private contextLost = false;
+  private tabHidden = typeof document !== 'undefined' && document.hidden;
+  private pausedByOverlay = false;
   private frameId = 0;
+  private isRafId = false;
   private lastPerfMs = performance.now();
   private elapsedSec = 0;
+
+  // Adaptive pixel ratio state (capped at 1.5; steps down on slow devices)
+  private currentPixelRatio = 1;
+  private readonly maxPixelRatio = 1.5;
+  private readonly minPixelRatio = 0.75;
+  private emaFrameMs = 16.7;
+  private slowFrameStreak = 0;
+  private fastFrameStreak = 0;
+
+  // Decoupled playback time & dirty-checking caches to avoid per-frame React re-renders and GPU uploads
+  private simTimeHours = 0;
+  private lastHitKey = '';
+  private lastDatasetWriteMs = 0;
+  private lastViewOffsetKey = '';
+  private viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  private viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
 
   // Interactive camera controls (smoothly damped)
   private orbitYaw = 0.24;
@@ -89,13 +110,21 @@ export class OrbitSceneController {
   private satYaw = 0.72;
   private satPitch = 0.42;
   private satZoom = 1.18;
+  private satPanX = 0;
+  private satPanY = 0;
+  private encYaw = 0.22;
+  private encPitch = 0.24;
+  private encZoom = 1.0;
+  private encPanX = 0;
+  private encPanY = 0;
   private camInitialized = false;
 
   private currentLook = new THREE.Vector3(0, 0, 0);
   private currentUp = new THREE.Vector3(0, 1, 0);
-  private pointerDrag: { x: number; y: number } | null = null;
+  private pointerDrag: { x: number; y: number; mode: 'rotate' | 'pan' } | null = null;
   private activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
+  private lastPinchMid: { x: number; y: number } | null = null;
 
   // Scene objects
   private earth: ReturnType<typeof createEarthAssembly>;
@@ -105,9 +134,9 @@ export class OrbitSceneController {
   private encounterSat: ReturnType<typeof createSatelliteModel>;
   private encounterDeb: ReturnType<typeof createDebrisModel>;
   private stars: THREE.Points;
-  private satTrail: THREE.Line;
-  private burnTrail: THREE.Line;
-  private debTrail: THREE.Line;
+  private satTrail: THREE.Mesh;
+  private burnTrail: THREE.Mesh;
+  private debTrail: THREE.Mesh;
   private fireParticles: THREE.Points;
   private conjunctionWave: THREE.Mesh;
   private conjunctionLine: THREE.Line;
@@ -125,14 +154,20 @@ export class OrbitSceneController {
     this.isSoftwareGl = detectSoftwareGl();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: true,
       alpha: true,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.simTimeHours = initialState.timeHours;
+    this.viewportW = window.innerWidth;
+    this.viewportH = window.innerHeight;
+    this.currentPixelRatio = this.isSoftwareGl
+      ? 1.0
+      : Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setClearColor(0x0c0705, 1);
 
     const canvas = this.renderer.domElement;
@@ -188,10 +223,11 @@ export class OrbitSceneController {
     this.deb = createDebrisModel(maxAniso);
     this.scene.add(this.sat.group, this.deb.group);
 
-    // Crisp orbital trajectory lines
-    this.satTrail = this.createOrbitLine(180, 0x7fd1bd, 0.92);
-    this.burnTrail = this.createOrbitLine(180, 0xe8b15a, 0.85);
-    this.debTrail = this.createOrbitLine(180, 0xf2805c, 0.88);
+    // Smooth, solid, closed 360° orbital rings (depth-tested so portions behind Earth stay hidden)
+    this.satTrail = this.createOrbitTube(SAT_TANGENT, SAT_PERIOD_HOURS, BASE_ORBIT_RADIUS, 0x7fd1bd, 0.92);
+    this.burnTrail = this.createOrbitTube(SAT_TANGENT, SAT_PERIOD_HOURS, BURN_ORBIT_RADIUS, 0xe8b15a, 0.85);
+    this.debTrail = this.createOrbitTube(DEB_TANGENT, DEB_PERIOD_HOURS, BASE_ORBIT_RADIUS, 0xf2805c, 0.88);
+    this.burnTrail.visible = initialState.burnPreview;
     this.scene.add(this.satTrail, this.burnTrail, this.debTrail);
 
     // Thruster burn exhaust particle stream
@@ -351,19 +387,33 @@ export class OrbitSceneController {
     return new THREE.Points(geo, mat);
   }
 
-  private createOrbitLine(segments: number, color: number, opacity: number): THREE.Line {
-    const arr = new Float32Array(segments * 3);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const mat = new THREE.LineBasicMaterial({
+  private createOrbitTube(
+    tangentDir: [number, number, number],
+    periodHours: number,
+    orbitRadius: number,
+    color: number,
+    opacity: number
+  ): THREE.Mesh {
+    const sampleCount = 256;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < sampleCount; i++) {
+      const t = (i / sampleCount) * periodHours;
+      const p = computeOrbitPoint(t, tangentDir, periodHours, orbitRadius);
+      pts.push(new THREE.Vector3(p[0], p[1], p[2]));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+    const geo = new THREE.TubeGeometry(curve, 256, 0.0058, 8, true);
+    const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
       opacity,
+      depthTest: true,
+      depthWrite: false,
     });
     this.disposables.push(geo, mat);
-    const line = new THREE.Line(geo, mat);
-    line.frustumCulled = false;
-    return line;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   private createParticlePoints(
@@ -466,9 +516,33 @@ export class OrbitSceneController {
 
   public updateState(next: Partial<SceneState>): void {
     const prevMode = this.state.mode;
+    const prevSection = this.state.sectionIndex;
     this.state = { ...this.state, ...next };
-    if (next.mode && next.mode !== prevMode) {
-      this.updateSceneDataAttributes();
+    if (typeof next.timeHours === 'number' && Math.abs(next.timeHours - this.simTimeHours) > 0.002) {
+      this.simTimeHours = next.timeHours;
+    }
+    if ((next.mode && next.mode !== prevMode) || (typeof next.sectionIndex === 'number' && next.sectionIndex !== prevSection)) {
+      this.camInitialized = false;
+      this.lastViewOffsetKey = '';
+      this.updateSceneDataAttributes(true);
+    }
+  }
+
+  public setTimeHours(t: number): void {
+    this.simTimeHours = t;
+    this.state.timeHours = t;
+  }
+
+  public getTimeHours(): number {
+    return this.simTimeHours;
+  }
+
+  public setOverlayPaused(paused: boolean): void {
+    if (this.pausedByOverlay === paused) return;
+    this.pausedByOverlay = paused;
+    if (!paused && !this.tabHidden && !this.disposed) {
+      this.lastPerfMs = performance.now();
+      if (!this.frameId) this.scheduleNext();
     }
   }
 
@@ -479,14 +553,36 @@ export class OrbitSceneController {
     this.satYaw = 0.72;
     this.satPitch = 0.42;
     this.satZoom = 1.18;
-    this.updateSceneDataAttributes();
+    this.satPanX = 0;
+    this.satPanY = 0;
+    this.encYaw = 0.22;
+    this.encPitch = 0.24;
+    this.encZoom = 1.0;
+    this.encPanX = 0;
+    this.encPanY = 0;
+    this.updateSceneDataAttributes(true);
   }
 
   public zoomBy(deltaFactor: number): void {
-    if (this.state.mode === 'satellite') {
-      this.satZoom = clampZoom(this.satZoom * deltaFactor, 0.45, 2.2);
+    if (this.state.sectionIndex === 1) {
+      this.encZoom = clampZoom(this.encZoom * deltaFactor, 0.42, 2.4);
+    } else if (this.state.mode === 'satellite') {
+      this.satZoom = clampZoom(this.satZoom * deltaFactor, 0.45, 2.4);
     } else {
       this.orbitZoom = clampZoom(this.orbitZoom * deltaFactor, 0.58, 1.9);
+    }
+    this.updateSceneDataAttributes(true);
+  }
+
+  public panBy(dxPx: number, dyPx: number): void {
+    if (this.state.sectionIndex === 1) {
+      const s = 0.0085 * this.encZoom;
+      this.encPanX = Math.max(-4.5, Math.min(4.5, this.encPanX - dxPx * s));
+      this.encPanY = Math.max(-3.0, Math.min(3.0, this.encPanY + dyPx * s));
+    } else if (this.state.mode === 'satellite') {
+      const s = 0.0012 * this.satZoom;
+      this.satPanX = Math.max(-0.9, Math.min(0.9, this.satPanX - dxPx * s));
+      this.satPanY = Math.max(-0.7, Math.min(0.7, this.satPanY + dyPx * s));
     }
     this.updateSceneDataAttributes();
   }
@@ -503,14 +599,29 @@ export class OrbitSceneController {
     this.updateSceneDataAttributes();
   }
 
-  private updateSceneDataAttributes(): void {
+  private updateSceneDataAttributes(force = false): void {
+    const now = performance.now();
+    if (!force && now - this.lastDatasetWriteMs < 120) return;
+    this.lastDatasetWriteMs = now;
     this.container.dataset.cameraMode = this.state.mode;
     this.container.dataset.orbitYaw = this.orbitYaw.toFixed(2);
     this.container.dataset.orbitPitch = this.orbitPitch.toFixed(2);
     this.container.dataset.satYaw = this.satYaw.toFixed(2);
     this.container.dataset.satPitch = this.satPitch.toFixed(2);
+    this.container.dataset.encYaw = this.encYaw.toFixed(2);
+    this.container.dataset.encPitch = this.encPitch.toFixed(2);
+    this.container.dataset.panX = (
+      this.state.sectionIndex === 1 ? this.encPanX : this.satPanX
+    ).toFixed(2);
+    this.container.dataset.panY = (
+      this.state.sectionIndex === 1 ? this.encPanY : this.satPanY
+    ).toFixed(2);
     this.container.dataset.zoom = (
-      this.state.mode === 'satellite' ? this.satZoom : this.orbitZoom
+      this.state.sectionIndex === 1
+        ? this.encZoom
+        : this.state.mode === 'satellite'
+          ? this.satZoom
+          : this.orbitZoom
     ).toFixed(2);
   }
 
@@ -519,15 +630,32 @@ export class OrbitSceneController {
     return Boolean(target.closest('button, input, label, select, textarea, a, [data-ui-panel]'));
   }
 
+  private isInsideFreeViewZone(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest('[data-free-view-zone]'));
+  }
+
+  private handleContextMenu = (e: MouseEvent) => {
+    if (this.isInsideFreeViewZone(e.target) && (this.state.sectionIndex === 1 || this.state.mode === 'satellite')) {
+      e.preventDefault();
+    }
+  };
+
   private handlePointerDown = (e: PointerEvent) => {
     if (this.shouldIgnorePointerTarget(e.target)) return;
+    const isFreeViewPage = this.state.sectionIndex === 1 || this.state.mode === 'satellite';
+    if (isFreeViewPage && !this.isInsideFreeViewZone(e.target) && e.target !== this.renderer.domElement) {
+      return;
+    }
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.activePointers.size === 1) {
-      this.pointerDrag = { x: e.clientX, y: e.clientY };
+      const wantPan = isFreeViewPage && (e.button === 1 || e.button === 2 || e.shiftKey);
+      this.pointerDrag = { x: e.clientX, y: e.clientY, mode: wantPan ? 'pan' : 'rotate' };
       this.renderer.domElement.style.cursor = 'grabbing';
     } else if (this.activePointers.size === 2) {
       const pts = [...this.activePointers.values()];
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.lastPinchMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
     }
   };
 
@@ -538,20 +666,34 @@ export class OrbitSceneController {
     if (this.activePointers.size === 2) {
       const pts = [...this.activePointers.values()];
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
       if (this.lastPinchDist > 8 && dist > 8) {
         this.zoomBy(this.lastPinchDist / dist);
       }
+      if (this.lastPinchMid && (this.state.sectionIndex === 1 || this.state.mode === 'satellite')) {
+        this.panBy(mid.x - this.lastPinchMid.x, mid.y - this.lastPinchMid.y);
+      }
       this.lastPinchDist = dist;
+      this.lastPinchMid = mid;
       return;
     }
 
     if (!this.pointerDrag) return;
     const dx = e.clientX - this.pointerDrag.x;
     const dy = e.clientY - this.pointerDrag.y;
-    this.pointerDrag = { x: e.clientX, y: e.clientY };
+    this.pointerDrag.x = e.clientX;
+    this.pointerDrag.y = e.clientY;
+
+    if (this.pointerDrag.mode === 'pan') {
+      this.panBy(dx, dy);
+      return;
+    }
 
     const sens = 0.0068;
-    if (this.state.mode === 'satellite') {
+    if (this.state.sectionIndex === 1) {
+      this.encYaw -= dx * sens * 1.1;
+      this.encPitch = clampPitch(this.encPitch + dy * sens, -1.25, 1.25);
+    } else if (this.state.mode === 'satellite') {
       // Full 360° free horizontal orbit & generous vertical pitch around Meghna-Sat 1
       this.satYaw -= dx * sens * 1.15;
       this.satPitch = clampPitch(this.satPitch + dy * sens, -1.35, 1.35);
@@ -567,18 +709,26 @@ export class OrbitSceneController {
     if (this.activePointers.size === 0) {
       this.pointerDrag = null;
       this.lastPinchDist = 0;
+      this.lastPinchMid = null;
       this.renderer.domElement.style.cursor = 'grab';
     } else {
       const remaining = [...this.activePointers.values()][0];
-      this.pointerDrag = { x: remaining.x, y: remaining.y };
+      this.pointerDrag = { x: remaining.x, y: remaining.y, mode: 'rotate' };
     }
   };
 
   private handleWheel = (e: WheelEvent) => {
-    if (this.state.sectionIndex > 0) return; // Allow normal page scrolling on lower sections
-    if (this.shouldIgnorePointerTarget(e.target)) return;
     if (Math.abs(e.deltaY) < 1) return;
-    if (this.state.mode === 'satellite' || e.ctrlKey || e.metaKey) {
+    if (this.shouldIgnorePointerTarget(e.target)) return;
+    const inFreeView = this.isInsideFreeViewZone(e.target);
+    if (this.state.sectionIndex === 1 || this.state.mode === 'satellite') {
+      if (!inFreeView) return;
+      e.preventDefault();
+      this.zoomBy(e.deltaY > 0 ? 1.09 : 0.91);
+      return;
+    }
+    if (this.state.sectionIndex > 0) return; // Allow normal page scrolling on lower sections
+    if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       this.zoomBy(e.deltaY > 0 ? 1.08 : 0.92);
     }
@@ -617,6 +767,16 @@ export class OrbitSceneController {
     this.contextLost = false;
   };
 
+  private handleVisibilityChange = () => {
+    this.tabHidden = document.hidden;
+    if (this.tabHidden) {
+      this.cancelScheduled();
+    } else if (!this.disposed && !this.pausedByOverlay) {
+      this.lastPerfMs = performance.now();
+      this.scheduleNext();
+    }
+  };
+
   private bindEvents(): void {
     const c = this.renderer.domElement;
     window.addEventListener('pointerdown', this.handlePointerDown);
@@ -625,7 +785,9 @@ export class OrbitSceneController {
     window.addEventListener('pointercancel', this.handlePointerUp);
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
-    c.addEventListener('wheel', this.handleWheel, { passive: false });
+    window.addEventListener('wheel', this.handleWheel, { passive: false });
+    window.addEventListener('contextmenu', this.handleContextMenu);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     c.addEventListener('webglcontextlost', this.handleContextLost);
     c.addEventListener('webglcontextrestored', this.handleContextRestored);
     c.style.cursor = 'grab';
@@ -633,51 +795,85 @@ export class OrbitSceneController {
 
   public resize(): void {
     if (this.disposed) return;
-    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
-    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.viewportW = window.innerWidth;
+    this.viewportH = window.innerHeight;
+    const width = Math.max(1, this.container.clientWidth || this.viewportW);
+    const height = Math.max(1, this.container.clientHeight || this.viewportH);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.lastViewOffsetKey = '';
+  }
+
+  private cancelScheduled(): void {
+    if (!this.frameId) return;
+    if (this.isRafId) cancelAnimationFrame(this.frameId);
+    else window.clearTimeout(this.frameId);
+    this.frameId = 0;
   }
 
   private scheduleNext(): void {
-    if (this.disposed) return;
-    if (this.isSoftwareGl) {
-      const gl = this.renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
-      if (sync) {
-        gl.flush();
-        const poll = () => {
-          if (this.disposed) {
-            gl.deleteSync(sync);
-            return;
-          }
-          const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
-          if (status === gl.UNSIGNALED) {
-            this.frameId = window.setTimeout(poll, 6);
-          } else {
-            gl.deleteSync(sync);
-            this.frameId = window.setTimeout(() => this.tick(), 75);
-          }
-        };
-        this.frameId = window.setTimeout(poll, 6);
-      } else {
-        this.frameId = window.setTimeout(() => this.tick(), 80);
+    if (this.disposed || this.tabHidden || this.pausedByOverlay) return;
+    this.isRafId = true;
+    this.frameId = requestAnimationFrame(() => this.tick());
+  }
+
+  private adaptPixelRatio(frameMs: number): void {
+    this.emaFrameMs = this.emaFrameMs * 0.9 + frameMs * 0.1;
+    const targetCap = this.isSoftwareGl
+      ? 1.0
+      : Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);
+    const minRatio = this.minPixelRatio;
+
+    if (this.emaFrameMs > 24 && this.currentPixelRatio > minRatio) {
+      this.slowFrameStreak += 1;
+      this.fastFrameStreak = 0;
+      if (this.slowFrameStreak >= 18) {
+        this.slowFrameStreak = 0;
+        const nextRatio = Math.max(minRatio, Number((this.currentPixelRatio - 0.15).toFixed(2)));
+        if (nextRatio !== this.currentPixelRatio) {
+          this.currentPixelRatio = nextRatio;
+          this.renderer.setPixelRatio(nextRatio);
+          this.resize();
+        }
+      }
+    } else if (this.emaFrameMs < 13 && this.currentPixelRatio < targetCap) {
+      this.fastFrameStreak += 1;
+      this.slowFrameStreak = 0;
+      if (this.fastFrameStreak >= 60) {
+        this.fastFrameStreak = 0;
+        const nextRatio = Math.min(targetCap, Number((this.currentPixelRatio + 0.15).toFixed(2)));
+        if (nextRatio !== this.currentPixelRatio) {
+          this.currentPixelRatio = nextRatio;
+          this.renderer.setPixelRatio(nextRatio);
+          this.resize();
+        }
       }
     } else {
-      this.frameId = requestAnimationFrame(() => this.tick());
+      this.slowFrameStreak = 0;
+      this.fastFrameStreak = 0;
     }
   }
 
   private tick(): void {
-    if (this.disposed) return;
+    this.frameId = 0;
+    if (this.disposed || this.tabHidden || this.pausedByOverlay) return;
     const now = performance.now();
-    const dt = Math.min(0.1, Math.max(0.001, (now - this.lastPerfMs) / 1000));
+    const rawMs = Math.max(1, now - this.lastPerfMs);
+    const dt = Math.min(0.05, rawMs / 1000);
     this.lastPerfMs = now;
     this.elapsedSec += dt;
 
+    // Advance orbital clock inside Three.js loop (zero React re-renders per frame)
+    if (this.state.isPlaying && this.state.satelliteSpeed > 0) {
+      this.simTimeHours = (this.simTimeHours + (dt / 2.4) * this.state.satelliteSpeed) % 26;
+    }
+
     if (!this.contextLost) {
+      const renderStart = performance.now();
       this.stepFrame(dt);
+      const renderMs = performance.now() - renderStart;
+      this.adaptPixelRatio(Math.max(rawMs, renderMs));
     }
     this.scheduleNext();
   }
@@ -686,7 +882,7 @@ export class OrbitSceneController {
     const s = this.elapsedSec;
     const st = this.state;
     const calm = st.reducedMotion;
-    const t = st.timeHours;
+    const t = this.simTimeHours;
     const burning = st.burnPreview && t >= st.deadlineHour;
     const satRadius = burning ? BURN_ORBIT_RADIUS : BASE_ORBIT_RADIUS;
 
@@ -733,22 +929,7 @@ export class OrbitSceneController {
       this.deb.group.rotation.set(s * 0.85 * rate, s * 1.15 * rate, s * 0.4 * rate);
     }
 
-    // Update orbital trajectory arcs
-    const satAttr = this.satTrail.geometry.attributes.position as THREE.BufferAttribute;
-    const debAttr = this.debTrail.geometry.attributes.position as THREE.BufferAttribute;
-    const burnAttr = this.burnTrail.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < 180; i++) {
-      const dtArc = (i - 105) * 0.0085;
-      const pSat = computeOrbitPoint(t + dtArc, SAT_TANGENT, SAT_PERIOD_HOURS, BASE_ORBIT_RADIUS);
-      const pBurn = computeOrbitPoint(t + dtArc, SAT_TANGENT, SAT_PERIOD_HOURS, BURN_ORBIT_RADIUS);
-      const pDeb = computeOrbitPoint(t + dtArc, DEB_TANGENT, DEB_PERIOD_HOURS, BASE_ORBIT_RADIUS);
-      satAttr.setXYZ(i, pSat[0], pSat[1], pSat[2]);
-      burnAttr.setXYZ(i, pBurn[0], pBurn[1], pBurn[2]);
-      debAttr.setXYZ(i, pDeb[0], pDeb[1], pDeb[2]);
-    }
-    satAttr.needsUpdate = true;
-    burnAttr.needsUpdate = true;
-    debAttr.needsUpdate = true;
+    // Closed 360° orbit tubes are stationary great circles; toggle burn preview ring visibility only
     this.burnTrail.visible = st.burnPreview;
 
     // Burn exhaust particle wake (smooth trailing plume along thrust vector)
@@ -773,36 +954,54 @@ export class OrbitSceneController {
     this.earth.markerPulse.scale.setScalar(1 + wavePhase * 1.9);
     (this.earth.markerPulse.material as THREE.MeshBasicMaterial).opacity = (1 - wavePhase) * 0.62;
 
-    // Update Section 1 Encounter & Uncertainty shells scene (keep both sat & shells framed)
-    const effMiss = st.missDistanceM + (st.burnPreview ? 650 : 0);
-    const effSigma = st.sigmaM * (t < st.radarHour ? 1 : 0.6);
-    _vRiskTarget.set(Math.min(1.65, effMiss / 720), Math.min(0.65, effMiss / 1900), 0);
-    this.riskGroup.position.lerp(_vRiskTarget, calm ? 1 : Math.min(1, dt * 6));
-    for (const shell of this.uncertaintyShells) {
-      const mul = shell.userData.sigmaMul as number;
-      shell.scale.setScalar(Math.max(0.08, (effSigma * mul) / 860));
-    }
-    if (!calm) {
-      this.encounterSat.group.rotation.y = s * 0.28;
-      this.encounterDeb.group.rotation.set(s * 0.9, s * 1.1, s * 0.35);
-      this.riskGroup.rotation.y = s * 0.2;
-    }
-
-    const est = estimateCollisionProbability(effMiss, effSigma);
-    const hits = Math.min(200, est.hitsPerTenThousand);
-    const hAttr = this.hitPoints.geometry.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < 200; i++) {
-      if (i < hits) {
-        const j = (i * 7919 + 4242) % 1000;
-        const ix = j % 40;
-        const iz = Math.floor(j / 40);
-        const k = calm ? 0.5 : (s * 0.45 + i * 0.137) % 1;
-        hAttr.setXYZ(i, (ix - 20) * 0.068, -0.82 + k * 0.85, (iz - 12.5) * 0.095);
-      } else {
-        hAttr.setXYZ(i, 0, -25, 0);
+    // Update Encounter & Uncertainty shells scene only when Data & Analytics view is active
+    if (st.sectionIndex === 1) {
+      const effMiss = st.missDistanceM + (st.burnPreview ? 650 : 0);
+      const effSigma = st.sigmaM * (t < st.radarHour ? 1 : 0.6);
+      // Animate Meghna-Sat 1 and debris+uncertainty shells directly along their intersecting orbital tracks
+      const satA = calm ? -0.18 : Math.sin(s * 0.36) * 0.36 - 0.18;
+      const debA = calm ? 0.12 : Math.sin(s * 0.36 + 0.55) * 0.42 + 0.12;
+      this.encounterSat.group.position.set(
+        Math.sin(satA) * 3.8,
+        Math.sin(satA * 0.65) * 0.38,
+        -Math.cos(satA) * 1.65 + 1.65
+      );
+      _vRiskTarget.set(
+        Math.sin(debA) * 3.1 + 0.5 + (effMiss - 420) / 900,
+        -Math.sin(debA * 1.15) * 0.95 + 0.25,
+        Math.sin(debA * 0.7) * 2.1
+      );
+      this.riskGroup.position.lerp(_vRiskTarget, calm ? 1 : Math.min(1, dt * 8));
+      const hitKey = `${effMiss.toFixed(0)}:${effSigma.toFixed(0)}:${calm ? 1 : 0}`;
+      if (hitKey !== this.lastHitKey) {
+        this.lastHitKey = hitKey;
+        for (const shell of this.uncertaintyShells) {
+          const mul = shell.userData.sigmaMul as number;
+          shell.scale.setScalar(Math.max(0.08, (effSigma * mul) / 760));
+        }
       }
+      if (!calm) {
+        this.encounterSat.group.rotation.y = s * 0.32;
+        this.encounterDeb.group.rotation.set(s * 0.9, s * 1.1, s * 0.35);
+        this.riskGroup.rotation.y = s * 0.2;
+      }
+
+      const est = estimateCollisionProbability(effMiss, effSigma);
+      const hits = Math.min(200, est.hitsPerTenThousand);
+      const hAttr = this.hitPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < 200; i++) {
+        if (i < hits) {
+          const j = (i * 7919 + 4242) % 1000;
+          const ix = j % 40;
+          const iz = Math.floor(j / 40);
+          const k = calm ? 0.5 : (s * 0.45 + i * 0.137) % 1;
+          hAttr.setXYZ(i, (ix - 20) * 0.068, -0.82 + k * 0.85, (iz - 12.5) * 0.095);
+        } else {
+          hAttr.setXYZ(i, 0, -25, 0);
+        }
+      }
+      hAttr.needsUpdate = true;
     }
-    hAttr.needsUpdate = true;
 
     // Camera choreography across sections & modes
     const aspectScale = Math.max(1, 1.28 / this.camera.aspect);
@@ -810,11 +1009,17 @@ export class OrbitSceneController {
     _vDesiredLook.set(0, 0, 0);
 
     if (st.sectionIndex === 1) {
-      // Section 1: 3D Uncertainty Encounter view framed clearly to the right of the left-edge panel
-      const midX = 36 + _vRiskTarget.x * 0.48;
-      _vDesiredLook.set(midX, 0.05, 0);
-      const q = calm ? 0.1 : Math.sin(s * 0.2) * 0.3;
-      _vDesiredPos.set(midX + Math.sin(q) * 5.65 * aspectScale, 1.4, Math.cos(q) * 5.65 * aspectScale);
+      // Data & Analytics large free view: full drag-rotate, pan, and zoom around encounter corridor
+      const midX = 36 + _vRiskTarget.x * 0.32 + this.encPanX;
+      const midY = 0.08 + this.encPanY;
+      _vDesiredLook.set(midX, midY, 0);
+      const baseDist = 6.2 * aspectScale * this.encZoom;
+      const cosP = Math.cos(this.encPitch);
+      _vDesiredPos.set(
+        midX + Math.sin(this.encYaw) * cosP * baseDist,
+        midY + Math.sin(this.encPitch) * baseDist,
+        Math.cos(this.encYaw) * cosP * baseDist
+      );
     } else if (st.mode === 'topdown') {
       // 2D Top-Down overhead view directly above Bangladesh / Meghna conjunction point
       _vDesiredPos
@@ -822,8 +1027,11 @@ export class OrbitSceneController {
         .multiplyScalar(4.45 * aspectScale * this.orbitZoom);
       _vDesiredUp.set(SAT_TANGENT[0], SAT_TANGENT[1], SAT_TANGENT[2]).normalize();
     } else if (st.mode === 'satellite') {
-      // FREE-ROTATING SATELLITE PERSPECTIVE locked to Meghna-Sat 1's orbital frame
-      _vDesiredLook.copy(_vA);
+      // FREE-ROTATING SATELLITE PERSPECTIVE locked to Meghna-Sat 1's orbital frame (+ pan support)
+      _vDesiredLook
+        .copy(_vA)
+        .addScaledVector(_vRight, this.satPanX)
+        .addScaledVector(_vUp, this.satPanY);
       const dist = 0.62 * this.satZoom;
       const cosP = Math.cos(this.satPitch);
       _vLocalOff.set(
@@ -836,14 +1044,14 @@ export class OrbitSceneController {
         .addScaledVector(_vRight, _vLocalOff.x)
         .addScaledVector(_vUp, _vLocalOff.y)
         .addScaledVector(_vForward, _vLocalOff.z);
-      _vDesiredPos.copy(_vA).add(_vWorldOff);
+      _vDesiredPos.copy(_vDesiredLook).add(_vWorldOff);
       _vDesiredUp.copy(_vUp);
     } else {
       // 3D Earth Orbit view centered on Asia / Bangladesh (-Z hemisphere at t=0)
       const baseAz = Math.PI + this.orbitYaw + (calm || st.sectionIndex > 0 ? 0 : s * 0.018);
       const baseEl = this.orbitPitch;
       const baseDist =
-        (st.sectionIndex === 2 ? 5.25 : st.sectionIndex === 3 ? 4.85 : 4.95) *
+        (st.sectionIndex === 2 ? 5.65 : st.sectionIndex === 3 ? 5.6 : 6.9) *
         aspectScale *
         this.orbitZoom;
       _vDesiredPos.set(
@@ -859,8 +1067,8 @@ export class OrbitSceneController {
       this.currentUp.copy(_vDesiredUp);
       this.camInitialized = true;
     } else {
-      // Faster snappy tracking in Satellite View so user drag feels instantaneous
-      const lambda = st.mode === 'satellite' && st.sectionIndex === 0 ? 11 : 4.2;
+      // Faster snappy tracking in Satellite & Data/Analytics free views
+      const lambda = st.mode === 'satellite' || st.sectionIndex === 1 ? 11 : 4.2;
       const k = 1 - Math.exp(-lambda * dt);
       this.camera.position.lerp(_vDesiredPos, k);
       this.currentLook.lerp(_vDesiredLook, k);
@@ -870,19 +1078,45 @@ export class OrbitSceneController {
     this.camera.up.copy(this.currentUp);
     this.camera.lookAt(this.currentLook);
 
-    // Keep Earth and orbital rings strictly in open corridors away from outer-edge UI panels
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    if (vw > 1024 && (st.sectionIndex === 1 || st.sectionIndex === 3)) {
-      this.camera.setViewOffset(vw, vh, -vw * 0.145, 0, vw, vh);
-    } else if (vw > 1024 && st.sectionIndex === 2) {
-      // Section 2 places alert card on far left & checks card on far right -> keep globe strictly centered
-      this.camera.clearViewOffset();
+    // Keep Earth and orbital rings strictly in open corridors away from the sidebar and UI panels
+    const vw = this.viewportW;
+    const vh = this.viewportH;
+    const sidebarPx = st.sidebarOffsetPx ?? 0;
+    const sidebarShiftX = -sidebarPx * 0.5;
+    let ox = 0;
+    let oy = 0;
+    let useOffset = true;
+    if (st.mode === 'satellite') {
+      // Satellites page free view: dead-center beside the sidebar
+      ox = vw >= 1024 ? sidebarShiftX : 0;
+      oy = 0;
+    } else if (vw >= 1024 && st.sectionIndex === 1) {
+      // Data & Analytics free view: dead-center beside the sidebar
+      ox = sidebarShiftX;
+      oy = 0;
+    } else if (vw >= 1024 && st.sectionIndex === 2) {
+      ox = sidebarShiftX;
+      oy = -vh * 0.04;
     } else if (st.mode === 'orbit' && st.sectionIndex === 0) {
-      // Lift Earth gently upward so it floats clearly above the bottom dock and clear of the right joystick
-      this.camera.setViewOffset(vw, vh, 0, vh * 0.145, vw, vh);
+      ox = vw >= 1024 ? sidebarShiftX : 0;
+      oy = vh * 0.145;
+    } else if (vw >= 1024 && st.sectionIndex === 4) {
+      ox = sidebarShiftX - (vw - sidebarPx) * 0.24;
+      oy = 0;
+    } else if (vw >= 1024 && st.sectionIndex === 3) {
+      ox = sidebarShiftX;
+      oy = 0;
+    } else if (vw >= 1024 && sidebarPx > 0) {
+      ox = sidebarShiftX;
+      oy = 0;
     } else {
-      this.camera.clearViewOffset();
+      useOffset = false;
+    }
+    const viewKey = useOffset ? `${vw}:${vh}:${ox.toFixed(1)}:${oy.toFixed(1)}` : 'clear';
+    if (viewKey !== this.lastViewOffsetKey) {
+      this.lastViewOffsetKey = viewKey;
+      if (useOffset) this.camera.setViewOffset(vw, vh, ox, oy, vw, vh);
+      else this.camera.clearViewOffset();
     }
 
     // Keep Earth shader Sun direction slightly leading camera for rich sunlit ocean glint
@@ -894,8 +1128,7 @@ export class OrbitSceneController {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.frameId);
-    window.clearTimeout(this.frameId);
+    this.cancelScheduled();
 
     const c = this.renderer.domElement;
     window.removeEventListener('pointerdown', this.handlePointerDown);
@@ -904,7 +1137,9 @@ export class OrbitSceneController {
     window.removeEventListener('pointercancel', this.handlePointerUp);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
-    c.removeEventListener('wheel', this.handleWheel);
+    window.removeEventListener('wheel', this.handleWheel);
+    window.removeEventListener('contextmenu', this.handleContextMenu);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     c.removeEventListener('webglcontextlost', this.handleContextLost);
     c.removeEventListener('webglcontextrestored', this.handleContextRestored);
 

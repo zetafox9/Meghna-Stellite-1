@@ -12,8 +12,8 @@ interface OrbitJoystickProps {
   onSatelliteMove: (deltaHours: number) => void;
 }
 
-const PAD_RADIUS = 38;
-const KNOB_MAX = 26;
+const PAD_RADIUS = 32;
+const KNOB_MAX = 21;
 
 export function OrbitJoystick({
   cameraMode,
@@ -131,22 +131,21 @@ export function OrbitJoystick({
     <div
       data-ui-panel
       data-testid="orbit-joystick"
-      className="fixed left-3 top-3 z-30 lg:left-auto lg:top-auto lg:right-5 lg:bottom-5 flex flex-col items-start lg:items-end gap-1.5"
+      className="pointer-events-auto lg:fixed lg:right-5 lg:bottom-5 z-30 flex flex-col items-end gap-1.5"
     >
       <button
         type="button"
         onClick={() => setCollapsed((c) => !c)}
         aria-expanded={!collapsed}
         aria-label={collapsed ? 'Show joystick controls' : 'Hide joystick controls'}
-        className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel-solid)] px-3 py-1 text-[11px] font-medium text-[var(--dim)] transition-colors hover:border-[var(--sun)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
+        className="inline-flex items-center gap-1 rounded-full border border-[var(--line)]/50 bg-[var(--panel-solid)] px-3 py-1 text-[11px] font-medium text-[var(--dim)] transition-colors hover:border-[var(--sun)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap"
       >
-        {collapsed ? <ChevronDown className="h-3 w-3 lg:hidden" /> : <ChevronUp className="h-3 w-3 lg:hidden" />}
-        {collapsed ? <ChevronUp className="h-3 w-3 hidden lg:inline" /> : <ChevronDown className="h-3 w-3 hidden lg:inline" />}
+        {collapsed ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         {collapsed ? 'Joystick' : 'Hide controls'}
       </button>
 
       {!collapsed && (
-        <div className="w-[178px] rounded-2xl border border-[var(--line)] bg-[var(--panel-solid)] p-2.5 flex flex-col items-center gap-2">
+        <div className="w-[162px] rounded-xl border border-[var(--line)]/50 bg-[var(--panel-solid)] p-2.5 flex flex-col items-center gap-2.5">
           <div
             className="grid w-full grid-cols-3 gap-1"
             role="group"
@@ -156,10 +155,10 @@ export function OrbitJoystick({
               type="button"
               aria-pressed={joyMode === 'earth'}
               onClick={() => handleSelectMode('earth')}
-              className={`inline-flex items-center justify-center gap-0.5 rounded-lg border py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-0.5 rounded-md border py-1 px-0.5 text-[9.5px] font-medium transition-colors cursor-pointer ${
                 joyMode === 'earth'
                   ? 'border-[var(--sun)] bg-[var(--sun)] text-[var(--well)]'
-                  : 'border-[var(--line)] bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
+                  : 'border-[var(--line)]/45 bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
               }`}
               title="Rotate Earth view"
             >
@@ -170,10 +169,10 @@ export function OrbitJoystick({
               type="button"
               aria-pressed={joyMode === 'sat-move'}
               onClick={() => handleSelectMode('sat-move')}
-              className={`inline-flex items-center justify-center gap-0.5 rounded-lg border py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 px-1 text-[10px] font-medium transition-colors cursor-pointer ${
                 joyMode === 'sat-move'
                   ? 'border-[var(--sat)] bg-[var(--sat)] text-[var(--well)]'
-                  : 'border-[var(--line)] bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
+                  : 'border-[var(--line)]/45 bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
               }`}
               title="Move satellite along orbit"
             >
@@ -184,10 +183,10 @@ export function OrbitJoystick({
               type="button"
               aria-pressed={joyMode === 'sat-rotate'}
               onClick={() => handleSelectMode('sat-rotate')}
-              className={`inline-flex items-center justify-center gap-0.5 rounded-lg border py-1 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 px-1 text-[10px] font-medium transition-colors cursor-pointer ${
                 joyMode === 'sat-rotate'
                   ? 'border-[var(--sat)] bg-[var(--sat)] text-[var(--well)]'
-                  : 'border-[var(--line)] bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
+                  : 'border-[var(--line)]/45 bg-[var(--well)] text-[var(--dim)] hover:text-[var(--ink)]'
               }`}
               title="Rotate around Meghna-Sat 1"
             >
@@ -220,7 +219,7 @@ export function OrbitJoystick({
             }}
             onPointerCancel={resetStick}
             style={{ width: PAD_RADIUS * 2, height: PAD_RADIUS * 2, touchAction: 'none' }}
-            className="relative rounded-full border border-[var(--line)] bg-[var(--well)] cursor-grab active:cursor-grabbing select-none flex items-center justify-center"
+            className="relative rounded-full border border-[var(--line)]/50 bg-[var(--well)] cursor-grab active:cursor-grabbing select-none flex items-center justify-center"
           >
             <span className="pointer-events-none absolute inset-x-2.5 top-1/2 h-px -translate-y-1/2 bg-[var(--line-soft)]" />
             <span className="pointer-events-none absolute inset-y-2.5 left-1/2 w-px -translate-x-1/2 bg-[var(--line-soft)]" />
@@ -241,7 +240,7 @@ export function OrbitJoystick({
             />
           </div>
 
-          <p className="text-[10px] leading-tight text-center text-[var(--dim)]">
+          <p className="text-[10px] leading-relaxed text-center text-[var(--dim)]">
             {hint}
           </p>
         </div>

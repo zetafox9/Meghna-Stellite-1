@@ -104,6 +104,63 @@ export function createSatelliteModel(maxAnisotropy: number, scale = 1): Satellit
   group.add(bus);
   disposables.push(busGeo);
 
+  // 1b. Clearly visible Bangladesh flag decals flush on the open octagonal flanks of the bus
+  const flagCanvas = document.createElement('canvas');
+  flagCanvas.width = 256;
+  flagCanvas.height = 154;
+  const fctx = flagCanvas.getContext('2d');
+  if (fctx) {
+    // Bottle green field (#006A4E)
+    fctx.fillStyle = '#006A4E';
+    fctx.fillRect(0, 0, flagCanvas.width, flagCanvas.height);
+    // Subtle crisp edge trim so decal reads cleanly on gold MLI foil
+    fctx.strokeStyle = 'rgba(220, 240, 232, 0.72)';
+    fctx.lineWidth = 6;
+    fctx.strokeRect(3, 3, flagCanvas.width - 6, flagCanvas.height - 6);
+    // Red circle (#F42A41) positioned slightly left of centre (official 9:20 hoist offset)
+    fctx.fillStyle = '#F42A41';
+    fctx.beginPath();
+    fctx.arc(flagCanvas.width * 0.45, flagCanvas.height * 0.5, flagCanvas.height * 0.3, 0, Math.PI * 2);
+    fctx.fill();
+  }
+  const flagTex = new THREE.CanvasTexture(flagCanvas);
+  flagTex.colorSpace = THREE.SRGBColorSpace;
+  flagTex.anisotropy = maxAnisotropy;
+  const flagMat = new THREE.MeshStandardMaterial({
+    map: flagTex,
+    emissive: 0xffffff,
+    emissiveMap: flagTex,
+    emissiveIntensity: 0.34,
+    metalness: 0.05,
+    roughness: 0.56,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const flagGeo = new THREE.PlaneGeometry(0.045, 0.025);
+  const flagApothem = 0.044 * Math.cos(Math.PI / 8) + 0.0009;
+  // Mount on all 4 unobstructed diagonal octagon flanks so flag is clear from every angle
+  const flankAnglesDeg = [67.5, 112.5, 247.5, 292.5];
+  const basisMat = new THREE.Matrix4();
+  for (const deg of flankAnglesDeg) {
+    const rad = (deg * Math.PI) / 180;
+    const nx = Math.sin(rad);
+    const ny = -Math.cos(rad);
+    const normal = new THREE.Vector3(nx, ny, 0);
+    // Tangent pointing upward along the octagon flank (so the flag reads right-side-up)
+    const up = nx >= 0 ? new THREE.Vector3(-ny, nx, 0) : new THREE.Vector3(ny, -nx, 0);
+    const right = new THREE.Vector3().crossVectors(up, normal);
+    // Shift slightly away from the solar wing gimbal at y=0 while staying inside the face width
+    const awayFromGimbal = ny >= 0 ? 0.0028 : -0.0028;
+    const decal = new THREE.Mesh(flagGeo, flagMat);
+    decal.name = `bd-flag-${deg}`;
+    decal.position.copy(normal).multiplyScalar(flagApothem).addScaledVector(up, awayFromGimbal);
+    basisMat.makeBasis(right, up, normal);
+    decal.quaternion.setFromRotationMatrix(basisMat);
+    group.add(decal);
+  }
+  disposables.push(flagTex, flagMat, flagGeo);
+
   // 2. Fore & aft titanium structural end-rings + recessed thruster collar
   const ringGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.011, 8);
   ringGeo.rotateX(Math.PI / 2);
