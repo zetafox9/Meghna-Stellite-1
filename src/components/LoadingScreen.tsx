@@ -1,4 +1,3 @@
-import { TEAM_INFO } from '../lib/orbital';
 
 interface LoadingScreenProps {
   visible: boolean;
@@ -123,13 +122,10 @@ export function LoadingScreen({ visible, progress, ready, onEnter }: LoadingScre
           A dead rocket fragment is predicted to pass 420 m from Meghna-Sat 1 in 26 hours. Scrub through the night and inspect the realistic 3D Earth or rotate freely around the satellite.
         </p>
 
-        <div className="mt-7 pt-6 border-t border-[rgba(127,200,248,0.12)] text-xs sm:text-sm leading-[1.75] text-[#b4c9dc] space-y-1">
+        <div className="mt-7 pt-6 border-t border-[rgba(127,200,248,0.12)] text-xs sm:text-sm leading-[1.75] text-[#b4c9dc]">
           <p>
-            <strong className="font-semibold text-[#f3f7fb]">{TEAM_INFO.teamName}</strong>
-            <span aria-hidden="true"> · </span>
-            <span>Authors: {TEAM_INFO.authors.join(', ')}</span>
+            <strong className="font-semibold text-[#f3f7fb]">Supernova-21</strong>
           </p>
-          <p>Co-Authors: {TEAM_INFO.coAuthors.join(', ')}</p>
         </div>
 
         <div className="mt-7">

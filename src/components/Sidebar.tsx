@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   Compass,
+  Flame,
   Home,
   LayoutDashboard,
   Menu,
@@ -16,6 +17,8 @@ interface SidebarProps {
   activeNav: NavTarget;
   onNavigate: (target: NavTarget) => void;
   alertCount: number;
+  desktopOpen: boolean;
+  onDesktopOpenChange: (open: boolean) => void;
 }
 
 interface NavItem {
@@ -29,12 +32,19 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'satellites', label: 'Satellites', icon: Satellite },
   { id: 'tracking', label: 'Live Tracking', icon: Radar },
+  { id: 'debris-sim', label: 'Debris Simulation', icon: Flame },
   { id: 'analytics', label: 'Data & Analytics', icon: BarChart3 },
   { id: 'missions', label: 'Missions', icon: Compass },
   { id: 'alerts', label: 'Alerts', icon: AlertTriangle },
 ];
 
-export function Sidebar({ activeNav, onNavigate, alertCount }: SidebarProps) {
+export function Sidebar({
+  activeNav,
+  onNavigate,
+  alertCount,
+  desktopOpen,
+  onDesktopOpenChange,
+}: SidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleSelect = (id: NavTarget) => {
@@ -42,7 +52,7 @@ export function Sidebar({ activeNav, onNavigate, alertCount }: SidebarProps) {
     setMobileOpen(false);
   };
 
-  const navContent = (
+  const renderNavContent = (onClose: () => void) => (
     <div className="explore-sidebar-surface flex h-full flex-col text-[#f4e7d3] border-r border-[#0A4FB0]">
       <div className="flex items-center justify-between px-4 pt-5 pb-4 border-b border-[#0A4FB0]/70">
         <p className="truncate text-sm font-semibold tracking-tight text-[#f4e7d3]">
@@ -50,9 +60,10 @@ export function Sidebar({ activeNav, onNavigate, alertCount }: SidebarProps) {
         </p>
         <button
           type="button"
-          onClick={() => setMobileOpen(false)}
-          aria-label="Close navigation menu"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#0A4FB0] bg-[#010A1A] text-[#c7b097] hover:border-[#1E90FF] hover:text-[#f4e7d3] lg:hidden cursor-pointer"
+          onClick={onClose}
+          aria-label="Close Explore menu"
+          data-testid="sidebar-close-btn"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#0A4FB0] bg-[#010A1A] text-[#c7b097] transition-colors hover:border-[#1E90FF] hover:text-[#f4e7d3] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -132,10 +143,35 @@ export function Sidebar({ activeNav, onNavigate, alertCount }: SidebarProps) {
         )}
       </button>
 
+      {/* Desktop reopen trigger when Explore sidebar is closed */}
+      {!desktopOpen && (
+        <button
+          type="button"
+          onClick={() => onDesktopOpenChange(true)}
+          aria-label="Open Explore menu"
+          aria-expanded={false}
+          data-testid="desktop-menu-btn"
+          className="explore-sidebar-surface fixed left-3.5 top-3.5 z-40 hidden h-10 items-center gap-2 rounded-xl border border-[#0A4FB0] px-3 text-xs font-medium text-[#f4e7d3] shadow-[0_0_14px_rgba(30,144,255,0.25)] transition-colors hover:border-[#1E90FF] lg:inline-flex cursor-pointer"
+        >
+          <Menu className="h-4 w-4 text-[#1E90FF]" />
+          <span>Explore</span>
+          {alertCount > 0 && (
+            <span
+              aria-label={`${alertCount} active alert`}
+              className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 py-0.5 text-[10px] font-bold leading-none text-white font-mono-num"
+            >
+              {alertCount}
+            </span>
+          )}
+        </button>
+      )}
+
       {/* Desktop fixed navy sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[220px] lg:block" data-ui-panel>
-        {navContent}
-      </aside>
+      {desktopOpen && (
+        <aside className="fixed inset-y-0 left-0 z-40 hidden w-[220px] lg:block" data-ui-panel>
+          {renderNavContent(() => onDesktopOpenChange(false))}
+        </aside>
+      )}
 
       {/* Mobile slide-over drawer */}
       {mobileOpen && (
@@ -146,7 +182,7 @@ export function Sidebar({ activeNav, onNavigate, alertCount }: SidebarProps) {
             aria-hidden="true"
           />
           <aside className="fixed inset-y-0 left-0 w-[240px] max-w-[82vw] shadow-2xl" data-ui-panel>
-            {navContent}
+            {renderNavContent(() => setMobileOpen(false))}
           </aside>
         </div>
       )}

@@ -15,6 +15,12 @@ import {
   estimateCollisionProbability,
 } from '../lib/orbital';
 import { createDebrisModel, createEarthAssembly, createSatelliteModel } from './models';
+import { createDebrisSimAssembly, DebrisSimAssembly } from './debrisSimVisuals';
+import {
+  SIM_TOTAL_DURATION_SEC,
+  getSimSatelliteNextPos,
+  getSimSatellitePos,
+} from '../lib/debrisSimulation';
 import { createSolarSystemEnvironment, SolarSystemAssembly } from './solarAtmospheres';
 import {
   createCleanedCloudTexture,
@@ -34,9 +40,10 @@ export interface SceneState {
   deadlineHour: number;
   missDistanceM: number;
   sigmaM: number;
-  sectionIndex: number; // 0 = tracking/orbit, 1 = uncertainty encounter, 2 = decision console, 3 = dashboard hero, 4 = missions, 5 = homepage
+  sectionIndex: number; // 0 = tracking/orbit, 1 = uncertainty encounter, 2 = decision console, 3 = dashboard hero, 4 = missions, 5 = homepage, 6 = debris simulation
   reducedMotion: boolean;
   satelliteSpeed: number;
+  debrisSimSpeed?: number;
   isPlaying?: boolean;
   sidebarOffsetPx?: number;
 }
@@ -97,6 +104,7 @@ export class OrbitSceneController {
 
   // Decoupled playback time & dirty-checking caches to avoid per-frame React re-renders and GPU uploads
   private simTimeHours = 0;
+  private debrisSimSec = 0;
   private lastHitKey = '';
   private lastDatasetWriteMs = 0;
   private lastViewOffsetKey = '';
@@ -118,6 +126,7 @@ export class OrbitSceneController {
   private encPanX = 0;
   private encPanY = 0;
   private camInitialized = false;
+  private currentClearColor = 0x0c0705;
 
   private currentLook = new THREE.Vector3(0, 0, 0);
   private currentUp = new THREE.Vector3(0, 1, 0);
@@ -143,6 +152,7 @@ export class OrbitSceneController {
   private riskGroup: THREE.Group;
   private uncertaintyShells: THREE.Mesh[] = [];
   private hitPoints: THREE.Points;
+  private debrisSim: DebrisSimAssembly;
   private disposables: Array<{ dispose: () => void }> = [];
 
   private onTextureReady?: () => void;
@@ -229,6 +239,10 @@ export class OrbitSceneController {
     this.debTrail = this.createOrbitTube(DEB_TANGENT, DEB_PERIOD_HOURS, BASE_ORBIT_RADIUS, 0xf2805c, 0.88);
     this.burnTrail.visible = initialState.burnPreview;
     this.scene.add(this.satTrail, this.burnTrail, this.debTrail);
+
+    // Dedicated Debris Simulation assembly (visible only on sectionIndex === 6)
+    this.debrisSim = createDebrisSimAssembly(maxAniso, glowTex);
+    this.scene.add(this.debrisSim.group);
 
     // Thruster burn exhaust particle stream
     this.fireParticles = this.createParticlePoints(110, 0xffc26b, 0.036, glowTex);
@@ -517,12 +531,27 @@ export class OrbitSceneController {
   public updateState(next: Partial<SceneState>): void {
     const prevMode = this.state.mode;
     const prevSection = this.state.sectionIndex;
+    const prevSidebar = this.state.sidebarOffsetPx;
     this.state = { ...this.state, ...next };
     if (typeof next.timeHours === 'number' && Math.abs(next.timeHours - this.simTimeHours) > 0.002) {
       this.simTimeHours = next.timeHours;
     }
-    if ((next.mode && next.mode !== prevMode) || (typeof next.sectionIndex === 'number' && next.sectionIndex !== prevSection)) {
-      this.camInitialized = false;
+    if (
+      (next.mode && next.mode !== prevMode) ||
+      (typeof next.sectionIndex === 'number' && next.sectionIndex !== prevSection) ||
+      (typeof next.sidebarOffsetPx === 'number' && next.sidebarOffsetPx !== prevSidebar)
+    ) {
+      if (typeof next.sectionIndex === 'number' && next.sectionIndex !== prevSection) {
+        this.camInitialized = false;
+        if (next.sectionIndex === 6) {
+          this.debrisSimSec = 0;
+          this.orbitYaw = 0.08;
+          this.orbitPitch = 0.22;
+          this.orbitZoom = 1.04;
+        }
+      } else if (next.mode && next.mode !== prevMode) {
+        this.camInitialized = false;
+      }
       this.lastViewOffsetKey = '';
       this.updateSceneDataAttributes(true);
     }
@@ -535,6 +564,19 @@ export class OrbitSceneController {
 
   public getTimeHours(): number {
     return this.simTimeHours;
+  }
+
+  public getDebrisSimSec(): number {
+    return this.debrisSimSec;
+  }
+
+  public resetDebrisSim(): void {
+    this.debrisSimSec = 0;
+    this.debrisSim.update(0, this.state.reducedMotion, this.camera.position);
+  }
+
+  public setDebrisSimSec(sec: number): void {
+    this.debrisSimSec = Math.max(0, Math.min(SIM_TOTAL_DURATION_SEC, sec));
   }
 
   public setOverlayPaused(paused: boolean): void {
@@ -727,6 +769,12 @@ export class OrbitSceneController {
       this.zoomBy(e.deltaY > 0 ? 1.09 : 0.91);
       return;
     }
+    if (this.state.sectionIndex === 6) {
+      if (!inFreeView) return;
+      e.preventDefault();
+      this.zoomBy(e.deltaY > 0 ? 1.09 : 0.91);
+      return;
+    }
     if (this.state.sectionIndex > 0) return; // Allow normal page scrolling on lower sections
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
@@ -865,7 +913,12 @@ export class OrbitSceneController {
     this.elapsedSec += dt;
 
     // Advance orbital clock inside Three.js loop (zero React re-renders per frame)
-    if (this.state.isPlaying && this.state.satelliteSpeed > 0) {
+    if (this.state.sectionIndex === 6) {
+      const simSpeed = Math.max(0, Math.min(3, this.state.debrisSimSpeed ?? 1));
+      if (simSpeed > 0) {
+        this.debrisSimSec = Math.min(SIM_TOTAL_DURATION_SEC, this.debrisSimSec + dt * simSpeed);
+      }
+    } else if (this.state.isPlaying && this.state.satelliteSpeed > 0) {
       this.simTimeHours = (this.simTimeHours + (dt / 2.4) * this.state.satelliteSpeed) % 26;
     }
 
@@ -883,18 +936,46 @@ export class OrbitSceneController {
     const st = this.state;
     const calm = st.reducedMotion;
     const t = this.simTimeHours;
-    const burning = st.burnPreview && t >= st.deadlineHour;
+    const isDebrisSim = st.sectionIndex === 6;
+    const burning = !isDebrisSim && st.burnPreview && t >= st.deadlineHour;
     const satRadius = burning ? BURN_ORBIT_RADIUS : BASE_ORBIT_RADIUS;
 
-    // Gentle realistic Earth rotation (at t=0 South Asia/Bangladesh faces our default camera)
-    this.earth.earthMesh.rotation.y = t * (Math.PI / 18);
-    this.earth.cloudMesh.rotation.y = t * (Math.PI / 16) + (calm ? 0 : s * 0.006);
-    this.stars.rotation.y = calm ? 0 : s * 0.003;
-    this.solarSystem.update(s, dt, calm, this.camera.position);
+    // Switch background to pure empty black in Debris Simulation only
+    const targetClear = isDebrisSim ? 0x000000 : 0x0c0705;
+    if (this.currentClearColor !== targetClear) {
+      this.currentClearColor = targetClear;
+      this.renderer.setClearColor(targetClear, 1);
+    }
 
-    // Meghna-Sat 1 & debris orbital positions
-    const satPosArr = computeOrbitPoint(t, SAT_TANGENT, SAT_PERIOD_HOURS, satRadius);
-    const satNextArr = computeOrbitPoint(t + 0.015, SAT_TANGENT, SAT_PERIOD_HOURS, satRadius);
+    // Remove extra distant planets from both 3D Earth views and Debris Simulation
+    this.solarSystem.setPlanetsVisible(st.sectionIndex === 1);
+
+    // Toggle isolated Debris Simulation visibility: ONLY Earth, Meghna-Sat 1, debris & explosions on pure black
+    this.debrisSim.group.visible = isDebrisSim;
+    this.stars.visible = !isDebrisSim;
+    this.solarSystem.group.visible = !isDebrisSim;
+    this.satTrail.visible = !isDebrisSim;
+    this.deb.group.visible = !isDebrisSim;
+    this.debTrail.visible = !isDebrisSim;
+    this.conjunctionWave.visible = !isDebrisSim;
+    this.conjunctionLine.visible = !isDebrisSim;
+    this.earth.markerPulse.visible = !isDebrisSim;
+
+    // Gentle realistic Earth rotation (locked to geographic coordinates during Debris Simulation)
+    this.earth.earthMesh.rotation.y = isDebrisSim ? 0 : t * (Math.PI / 18);
+    this.earth.cloudMesh.rotation.y = (isDebrisSim ? 0 : t * (Math.PI / 16)) + (calm ? 0 : s * 0.006);
+    if (!isDebrisSim) {
+      this.stars.rotation.y = calm ? 0 : s * 0.003;
+      this.solarSystem.update(s, dt, calm, this.camera.position);
+    }
+
+    // Meghna-Sat 1 & debris orbital positions (reuses exact same orbit law & models)
+    const satPosArr = isDebrisSim
+      ? getSimSatellitePos(this.debrisSimSec)
+      : computeOrbitPoint(t, SAT_TANGENT, SAT_PERIOD_HOURS, satRadius);
+    const satNextArr = isDebrisSim
+      ? getSimSatelliteNextPos(this.debrisSimSec)
+      : computeOrbitPoint(t + 0.015, SAT_TANGENT, SAT_PERIOD_HOURS, satRadius);
     const debPosArr = computeOrbitPoint(t, DEB_TANGENT, DEB_PERIOD_HOURS, BASE_ORBIT_RADIUS);
 
     _vA.set(satPosArr[0], satPosArr[1], satPosArr[2]);
@@ -924,13 +1005,17 @@ export class OrbitSceneController {
 
     // Debris tumbling rotation (slows cleanly down with satellite speed)
     this.deb.group.position.copy(_vB);
-    if (!calm) {
+    if (!calm && !isDebrisSim) {
       const rate = Math.max(0, Math.min(2, st.satelliteSpeed));
       this.deb.group.rotation.set(s * 0.85 * rate, s * 1.15 * rate, s * 0.4 * rate);
     }
 
     // Closed 360° orbit tubes are stationary great circles; toggle burn preview ring visibility only
-    this.burnTrail.visible = st.burnPreview;
+    this.burnTrail.visible = !isDebrisSim && st.burnPreview;
+
+    if (isDebrisSim) {
+      this.debrisSim.update(this.debrisSimSec, calm, this.camera.position);
+    }
 
     // Burn exhaust particle wake (smooth trailing plume along thrust vector)
     this.fireParticles.visible = burning;
@@ -1051,7 +1136,13 @@ export class OrbitSceneController {
       const baseAz = Math.PI + this.orbitYaw + (calm || st.sectionIndex > 0 ? 0 : s * 0.018);
       const baseEl = this.orbitPitch;
       const baseDist =
-        (st.sectionIndex === 2 ? 5.65 : st.sectionIndex === 3 ? 5.6 : 6.9) *
+        (st.sectionIndex === 2
+          ? 5.65
+          : st.sectionIndex === 3
+            ? 5.6
+            : st.sectionIndex === 6
+              ? 7.25
+              : 6.9) *
         aspectScale *
         this.orbitZoom;
       _vDesiredPos.set(
@@ -1100,6 +1191,10 @@ export class OrbitSceneController {
     } else if (st.mode === 'orbit' && st.sectionIndex === 0) {
       ox = vw >= 1024 ? sidebarShiftX : 0;
       oy = vh * 0.145;
+    } else if (isDebrisSim) {
+      // Debris Simulation view: dead-center Earth + high-altitude incoming arcs beside Explore sidebar
+      ox = vw >= 1024 ? sidebarShiftX : 0;
+      oy = 0;
     } else if (vw >= 1024 && st.sectionIndex === 4) {
       ox = sidebarShiftX - (vw - sidebarPx) * 0.24;
       oy = 0;
@@ -1149,6 +1244,7 @@ export class OrbitSceneController {
     this.deb.dispose();
     this.encounterSat.dispose();
     this.encounterDeb.dispose();
+    this.debrisSim.dispose();
     for (const d of this.disposables) d.dispose();
 
     this.renderer.dispose();

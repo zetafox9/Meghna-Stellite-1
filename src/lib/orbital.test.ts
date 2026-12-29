@@ -162,7 +162,7 @@ test('logarithmic satellite speed helpers cover frozen, ultra-slow, normal, and 
   assert.equal(formatSpeedLabel(1), '1×');
 });
 
-test('parseHashRoute and routeToHash map all 7 sidebar destinations to 7 distinct pages', () => {
+test('parseHashRoute and routeToHash map all 8 sidebar destinations to 8 distinct pages', () => {
   assert.deepEqual(parseHashRoute(''), { page: 'homepage', nav: 'homepage' });
   assert.deepEqual(parseHashRoute('#/'), { page: 'homepage', nav: 'homepage' });
   assert.deepEqual(parseHashRoute('#/homepage'), { page: 'homepage', nav: 'homepage' });
@@ -170,6 +170,8 @@ test('parseHashRoute and routeToHash map all 7 sidebar destinations to 7 distinc
   assert.deepEqual(parseHashRoute('#/satellites'), { page: 'satellites', nav: 'satellites' });
   assert.deepEqual(parseHashRoute('#/tracking'), { page: 'tracking', nav: 'tracking' });
   assert.deepEqual(parseHashRoute('#/live-tracking'), { page: 'tracking', nav: 'tracking' });
+  assert.deepEqual(parseHashRoute('#/debris-sim'), { page: 'debris-sim', nav: 'debris-sim' });
+  assert.deepEqual(parseHashRoute('#/debris-simulation'), { page: 'debris-sim', nav: 'debris-sim' });
   assert.deepEqual(parseHashRoute('#/analytics'), { page: 'analytics', nav: 'analytics' });
   assert.deepEqual(parseHashRoute('#/missions'), { page: 'missions', nav: 'missions' });
   assert.deepEqual(parseHashRoute('#/alerts'), { page: 'alerts', nav: 'alerts' });
@@ -179,6 +181,7 @@ test('parseHashRoute and routeToHash map all 7 sidebar destinations to 7 distinc
   assert.equal(routeToHash('dashboard'), '#/dashboard');
   assert.equal(routeToHash('satellites'), '#/satellites');
   assert.equal(routeToHash('tracking'), '#/tracking');
+  assert.equal(routeToHash('debris-sim'), '#/debris-simulation');
   assert.equal(routeToHash('analytics'), '#/analytics');
   assert.equal(routeToHash('missions'), '#/missions');
   assert.equal(routeToHash('alerts'), '#/alerts');

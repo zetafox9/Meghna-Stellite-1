@@ -308,6 +308,7 @@ export type AppPage =
   | 'dashboard'
   | 'satellites'
   | 'tracking'
+  | 'debris-sim'
   | 'analytics'
   | 'missions'
   | 'alerts';
@@ -329,6 +330,9 @@ export function parseHashRoute(hash: string): ParsedRoute {
     case 'tracking':
     case 'live-tracking':
       return { page: 'tracking', nav: 'tracking' };
+    case 'debris-sim':
+    case 'debris-simulation':
+      return { page: 'debris-sim', nav: 'debris-sim' };
     case 'analytics':
     case 'data-analytics':
       return { page: 'analytics', nav: 'analytics' };
@@ -352,6 +356,8 @@ export function routeToHash(nav: NavTarget): string {
       return '#/satellites';
     case 'tracking':
       return '#/tracking';
+    case 'debris-sim':
+      return '#/debris-simulation';
     case 'analytics':
       return '#/analytics';
     case 'missions':

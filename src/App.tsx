@@ -22,6 +22,8 @@ import { DecisionSection } from './components/DecisionSection';
 import { LoadingScreen } from './components/LoadingScreen';
 import { OrbitJoystick } from './components/OrbitJoystick';
 import { HomepageStorySections } from './components/HomepageStorySections';
+import { DebrisSimPage } from './components/DebrisSimPage';
+import { DebrisAudioEngine } from './lib/debrisAudio';
 
 const SIDEBAR_WIDTH_PX = 220;
 const DASHBOARD_BG_URL = `${import.meta.env.BASE_URL}assets/aistudio/image_22f7c0e0.png`;
@@ -29,6 +31,8 @@ const DASHBOARD_BG_URL = `${import.meta.env.BASE_URL}assets/aistudio/image_22f7c
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<OrbitSceneController | null>(null);
+  const debrisAudioRef = useRef<DebrisAudioEngine | null>(null);
+  const debrisSimSpeedRef = useRef(1);
 
   const autostart =
     typeof window !== 'undefined' &&
@@ -59,6 +63,10 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [assumptionsCollapsed, setAssumptionsCollapsed] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [debrisSimSpeed, setDebrisSimSpeed] = useState(1);
+  const [debrisSimSec, setDebrisSimSec] = useState(0);
+  const [debrisSoundEnabled, setDebrisSoundEnabled] = useState(false);
 
   const [isDesktop, setIsDesktop] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 1024
@@ -115,7 +123,9 @@ export default function App() {
             ? 4
             : route.page === 'homepage'
               ? 5
-              : 0;
+              : route.page === 'debris-sim'
+                ? 6
+                : 0;
 
   const navigateTo = useCallback((target: NavTarget) => {
     const nextHash = routeToHash(target);
@@ -216,8 +226,9 @@ export default function App() {
       sectionIndex: sceneIndex,
       reducedMotion,
       satelliteSpeed: isPlaying ? satelliteSpeed : 0,
+      debrisSimSpeed,
       isPlaying,
-      sidebarOffsetPx: isDesktop ? SIDEBAR_WIDTH_PX : 0,
+      sidebarOffsetPx: isDesktop && sidebarOpen ? SIDEBAR_WIDTH_PX : 0,
     });
   }, [
     effectiveMode,
@@ -229,8 +240,10 @@ export default function App() {
     sceneIndex,
     reducedMotion,
     satelliteSpeed,
+    debrisSimSpeed,
     isPlaying,
     isDesktop,
+    sidebarOpen,
   ]);
 
   // Sync displayed orbital clock at 5 Hz while playing (zero React re-renders per frame)
@@ -245,13 +258,65 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isPlaying]);
 
-  // Pause WebGL completely on Homepage and Dashboard, or when scrolled past the top free-view hero on Satellites / Data & Analytics
+  // Manage Debris Simulation audio lifecycle (strictly isolated to debris-sim page)
+  useEffect(() => {
+    const engine = new DebrisAudioEngine();
+    debrisAudioRef.current = engine;
+    return () => {
+      engine.dispose();
+      debrisAudioRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const engine = debrisAudioRef.current;
+    if (!engine) return;
+    if (route.page === 'debris-sim') {
+      engine.setEnabled(debrisSoundEnabled);
+    } else {
+      engine.setEnabled(false);
+    }
+  }, [debrisSoundEnabled, route.page]);
+
+  useEffect(() => {
+    debrisSimSpeedRef.current = debrisSimSpeed;
+  }, [debrisSimSpeed]);
+
+  // Sync Debris Simulation clock (5 Hz React UI) and audio triggers (~16 Hz, zero extra React renders)
+  useEffect(() => {
+    if (route.page !== 'debris-sim') {
+      debrisAudioRef.current?.update(0, 0, false);
+      return;
+    }
+    setDebrisSimSec(0);
+    debrisAudioRef.current?.reset(0);
+    let lastUiUpdate = 0;
+    const id = window.setInterval(() => {
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+      const t = ctrl.getDebrisSimSec();
+      debrisAudioRef.current?.update(t, debrisSimSpeedRef.current, true);
+      const now = performance.now();
+      if (now - lastUiUpdate >= 180) {
+        lastUiUpdate = now;
+        setDebrisSimSec((prev) => (Math.abs(t - prev) > 0.04 ? t : prev));
+      }
+    }, 60);
+    return () => {
+      window.clearInterval(id);
+      debrisAudioRef.current?.update(0, 0, false);
+    };
+  }, [route.page]);
+
+  // Pause WebGL completely on Homepage and Dashboard, or when scrolled past the top free-view hero
   useEffect(() => {
     const syncOverlayPause = () => {
       const covered =
         route.page === 'homepage' ||
         route.page === 'dashboard' ||
-        ((route.page === 'analytics' || route.page === 'satellites') &&
+        ((route.page === 'analytics' ||
+          route.page === 'satellites' ||
+          route.page === 'debris-sim') &&
           window.scrollY > window.innerHeight * 0.92);
       controllerRef.current?.setOverlayPaused(covered);
     };
@@ -260,7 +325,8 @@ export default function App() {
       route.page !== 'homepage' &&
       route.page !== 'dashboard' &&
       route.page !== 'analytics' &&
-      route.page !== 'satellites'
+      route.page !== 'satellites' &&
+      route.page !== 'debris-sim'
     ) {
       return;
     }
@@ -337,6 +403,23 @@ export default function App() {
     navigateTo('satellites');
   }, [navigateTo]);
 
+  const handleReplayDebrisSim = useCallback(() => {
+    controllerRef.current?.resetDebrisSim();
+    debrisAudioRef.current?.reset(0);
+    setDebrisSimSec(0);
+    if (debrisSimSpeed === 0) {
+      setDebrisSimSpeed(1);
+    }
+  }, [debrisSimSpeed]);
+
+  const handleToggleDebrisSound = useCallback(() => {
+    setDebrisSoundEnabled((prev) => {
+      const next = !prev;
+      debrisAudioRef.current?.setEnabled(next);
+      return next;
+    });
+  }, []);
+
   const verdictColor =
     decision.key === 'stay'
       ? 'text-[var(--sat)]'
@@ -405,7 +488,10 @@ export default function App() {
           hideScene ? 'invisible pointer-events-none' : ''
         }`}
         style={{
-          background: 'radial-gradient(circle at 55% 42%, #241712 0%, #0d0806 68%, #070403 100%)',
+          background:
+            route.page === 'debris-sim'
+              ? '#000000'
+              : 'radial-gradient(circle at 55% 42%, #241712 0%, #0d0806 68%, #070403 100%)',
         }}
       />
 
@@ -414,7 +500,9 @@ export default function App() {
         <div
           data-testid="dashboard-bg"
           aria-hidden="true"
-          className="fixed inset-0 lg:left-[220px] z-0 bg-cover bg-center bg-no-repeat"
+          className={`fixed inset-0 z-0 bg-cover bg-center bg-no-repeat ${
+            sidebarOpen ? 'lg:left-[220px]' : 'lg:left-0'
+          }`}
           style={{ backgroundImage: `url(${DASHBOARD_BG_URL})` }}
         />
       )}
@@ -424,6 +512,8 @@ export default function App() {
         activeNav={route.nav}
         onNavigate={navigateTo}
         alertCount={alertCount}
+        desktopOpen={sidebarOpen}
+        onDesktopOpenChange={setSidebarOpen}
       />
 
       {/* Persistent presentation stopwatch (visible only on Live Tracking, keeps running across pages) */}
@@ -431,9 +521,9 @@ export default function App() {
 
       {/* Main content area offset beside desktop sidebar and cleanly below fixed top TimerPill/Menu */}
       <main
-        className={`relative z-10 w-full max-w-none px-4 sm:px-6 lg:pl-[244px] lg:pr-7 pointer-events-none ${
-          route.page === 'dashboard' ? 'pt-14 lg:pt-0 h-full' : 'pt-14'
-        }`}
+        className={`relative z-10 w-full max-w-none px-4 sm:px-6 lg:pr-7 pointer-events-none ${
+          sidebarOpen ? 'lg:pl-[244px]' : 'lg:pl-7'
+        } ${route.page === 'dashboard' ? 'pt-14 lg:pt-0 h-full' : 'pt-14'}`}
       >
         {/* PAGE 1: Homepage (full-screen Supernova-21 box followed by four long-scroll photo sections) */}
         {route.page === 'homepage' && (
@@ -456,7 +546,11 @@ export default function App() {
               </div>
             </section>
 
-            <div className="-mx-4 sm:-mx-6 lg:-ml-[244px] lg:-mr-7">
+            <div
+              className={`-mx-4 sm:-mx-6 lg:-mr-7 ${
+                sidebarOpen ? 'lg:-ml-[244px]' : 'lg:-ml-7'
+              }`}
+            >
               <HomepageStorySections reducedMotion={reducedMotion} />
             </div>
           </>
@@ -620,7 +714,22 @@ export default function App() {
           </section>
         )}
 
-        {/* PAGE 4: Data & Analytics (large free view -> sliders + 3 live SVG charts + Assumptions) */}
+        {/* PAGE 4: Debris Simulation (isolated 7-object impact simulation with 0x-3x speed + Replay + sound + info panel) */}
+        {route.page === 'debris-sim' && (
+          <DebrisSimPage
+            simSec={debrisSimSec}
+            simSpeed={debrisSimSpeed}
+            soundEnabled={debrisSoundEnabled}
+            onToggleSound={handleToggleDebrisSound}
+            onSpeedChange={setDebrisSimSpeed}
+            onReplay={handleReplayDebrisSim}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onResetView={handleResetView}
+          />
+        )}
+
+        {/* PAGE 5: Data & Analytics (large free view -> sliders + 3 live SVG charts + Assumptions) */}
         {route.page === 'analytics' && (
           <EncounterSection
             missDistanceM={missDistanceM}

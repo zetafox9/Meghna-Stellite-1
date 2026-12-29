@@ -236,6 +236,7 @@ interface MeteorItem {
 
 export interface SolarSystemAssembly {
   group: THREE.Group;
+  setPlanetsVisible: (visible: boolean) => void;
   update: (elapsedSec: number, dt: number, reducedMotion: boolean, cameraPos?: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -397,12 +398,16 @@ export function createSolarSystemEnvironment(
     },
   ];
 
+  const planetsGroup = new THREE.Group();
+  planetsGroup.name = 'distant-planets-group';
+  group.add(planetsGroup);
+
   const rotatingPlanets: Array<{ mesh: THREE.Object3D; spin: number }> = [];
 
   for (const def of planetDefs) {
     const pGroup = new THREE.Group();
     pGroup.position.set(def.orbitPos[0], def.orbitPos[1], def.orbitPos[2]);
-    group.add(pGroup);
+    planetsGroup.add(pGroup);
 
     const tex = createPlanetTexture(def.palette, def.turbulence, {
       spot: def.spot,
@@ -579,6 +584,9 @@ export function createSolarSystemEnvironment(
 
   return {
     group,
+    setPlanetsVisible: (visible: boolean) => {
+      planetsGroup.visible = visible;
+    },
     update: (elapsedSec: number, dt: number, reducedMotion: boolean, cameraPos?: THREE.Vector3) => {
       // Animate Sun corona plasma rays & billboard toward camera from any angle
       coronaMat.uniforms.uTime.value = reducedMotion ? 0 : elapsedSec;
